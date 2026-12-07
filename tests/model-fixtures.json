@@ -26,6 +26,24 @@
       "license": "Gemma Terms of Use",
       "license_url": "https://ai.google.dev/gemma/terms",
       "access": "Public GGUF mirror; no authentication required. Gemma terms and use restrictions apply."
+    },
+    {
+      "filename": "tiny-clef-for-testing-Q4_0.gguf",
+      "url": "https://huggingface.co/ggml-org-dev/tiny-clef-for-testing-GGUF/resolve/38bc353b306368e150959a0a2e6da8b027c93a21/tiny-clef-for-testing-Q4_0.gguf",
+      "sha256": "c921ae512ff384e4cb5fcef8d2c0017ef0c01b38fbec5ddcf01ba078e7b20012",
+      "size_bytes": 733088,
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/ggml-org-dev/tiny-clef-for-testing-GGUF/blob/38bc353b306368e150959a0a2e6da8b027c93a21/LICENSE",
+      "access": "Public repository; no authentication required."
+    },
+    {
+      "filename": "tiny-pplx-decider-v1-27b-for-testing-Q4_0.gguf",
+      "url": "https://huggingface.co/ggml-org-dev/tiny-pplx-decider-v1-27b-for-testing-GGUF/resolve/cf35f15e75d05862129ed5320cb0c6fc1d61ca27/tiny-pplx-decider-v1-27b-for-testing-Q4_0.gguf",
+      "sha256": "daa3ec241a2743ff6f7a092dc42272f40f96b611f825224ae8c8a66aeb076d41",
+      "size_bytes": 498176,
+      "license": "Apache-2.0",
+      "license_url": "https://huggingface.co/ggml-org-dev/tiny-pplx-decider-v1-27b-for-testing-GGUF/blob/cf35f15e75d05862129ed5320cb0c6fc1d61ca27/LICENSE",
+      "access": "Public repository; no authentication required."
     }
   ]
 }

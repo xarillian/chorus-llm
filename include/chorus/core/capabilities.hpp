@@ -72,6 +72,7 @@ struct EngineCapabilities {
     bool cancellation = false;
     bool native_sessions = false;
     bool embeddings = false;
+    bool decisions = false;
     bool speculative_decoding = false;
     bool dynamic_adapters = false;
     bool prompt_rendering = false;

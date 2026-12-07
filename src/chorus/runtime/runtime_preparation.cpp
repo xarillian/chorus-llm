@@ -247,7 +247,7 @@ void ChorusRuntime::prepare(PreparationState& state, PreparationJob& job) {
             throw RequestRejection{ChorusError::UnsupportedFeature, "Message content must be text."};
         job.token_count = state.count_text(*text);
     } else {
-        if (job.operation != Operation::Embed) {
+        if (job.operation != Operation::Embed && job.operation != Operation::Decide) {
             if (job.history)
                 fit_turn_messages(state, job);
             else

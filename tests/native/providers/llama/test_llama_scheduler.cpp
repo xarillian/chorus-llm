@@ -400,7 +400,7 @@ TEST(LlamaScheduler, load_option_CPU_placement_disables_every_offload_path) {
     Chorus::LlamaOffloadDeviceList no_offload_devices{};
 
     const auto model = Chorus::make_llama_model_params(load, no_offload_devices);
-    const auto context = Chorus::make_llama_context_params(load, false);
+    const auto context = Chorus::make_llama_context_params(load, Chorus::LlamaOutputs::Logits);
 
     ASSERT_EQ(model.n_gpu_layers, int32_t{0});
     ASSERT_TRUE(model.devices == no_offload_devices.data());
@@ -417,7 +417,7 @@ TEST(LlamaScheduler, load_option_GPU_placement_preserves_upstream_device_selecti
     Chorus::LlamaOffloadDeviceList no_offload_devices{};
 
     const auto model = Chorus::make_llama_model_params(load, no_offload_devices);
-    const auto context = Chorus::make_llama_context_params(load, false);
+    const auto context = Chorus::make_llama_context_params(load, Chorus::LlamaOutputs::Logits);
 
     ASSERT_EQ(model.n_gpu_layers, int32_t{17});
     ASSERT_EQ(model.main_gpu, int32_t{2});
@@ -441,7 +441,7 @@ TEST(LlamaScheduler, load_option_context_params_forward_exact_values) {
     load.n_batch = 96;
     load.n_ubatch = 32;
     load.pooling = LLAMA_POOLING_TYPE_LAST;
-    const auto params = Chorus::make_llama_context_params(load, false);
+    const auto params = Chorus::make_llama_context_params(load, Chorus::LlamaOutputs::Logits);
     ASSERT_EQ(params.n_ctx, uint32_t{4096});
     ASSERT_EQ(params.n_seq_max, uint32_t{3});
     ASSERT_EQ(params.n_threads, int32_t{6});
@@ -470,22 +470,25 @@ TEST_F(LlamaSchedulerModelTest, A_prompt_longer_than_the_attention_window_genera
     ASSERT_NE(reference, nullptr);
     auto tokens = Chorus::LlamaUtils::tokenize(reference, prompt, true);
     ASSERT_GT(tokens.size(), size_t{1100}); // past the 512-token window plus one micro-batch
-    Chorus::LlamaUtils::Batch batch;
-    batch.initialize(static_cast<int32_t>(tokens.size()), 0, 1);
+    llama_batch_ext_ptr batch(llama_batch_ext_init(reference));
     for (size_t index = 0; index < tokens.size(); ++index)
-        Chorus::LlamaUtils::batch_add_seq(
-            batch.get(), tokens[index], 0, static_cast<int>(index), index + 1 == tokens.size()
+        ASSERT_TRUE(
+            Chorus::LlamaUtils::batch_add_seq(
+                batch.get(), tokens[index], 0, static_cast<llama_pos>(index), index + 1 == tokens.size()
+            )
         );
-    ASSERT_EQ(llama_decode(reference, batch.get()), 0);
+    ASSERT_EQ(llama_process(reference, LLAMA_PROCESS_TYPE_DECODE, batch.get()), 0);
     std::string expected;
     const int vocabulary = llama_vocab_n_tokens(llama_model_get_vocab(model));
     for (int step = 0; step < kGenerated; ++step) {
         const float* logits = llama_get_logits_ith(reference, -1);
         const auto token = static_cast<llama_token>(std::max_element(logits, logits + vocabulary) - logits);
         expected += Chorus::LlamaUtils::token_to_piece(reference, token);
-        batch.get().n_tokens = 0;
-        Chorus::LlamaUtils::batch_add_seq(batch.get(), token, 0, static_cast<int>(tokens.size()) + step, true);
-        ASSERT_EQ(llama_decode(reference, batch.get()), 0);
+        llama_batch_ext_clear(batch.get());
+        ASSERT_TRUE(
+            Chorus::LlamaUtils::batch_add_seq(batch.get(), token, 0, static_cast<llama_pos>(tokens.size()) + step, true)
+        );
+        ASSERT_EQ(llama_process(reference, LLAMA_PROCESS_TYPE_DECODE, batch.get()), 0);
     }
     llama_free(reference);
     llama_model_free(model);

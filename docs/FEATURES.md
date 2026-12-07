@@ -4,6 +4,7 @@
 ### Inference
 - Perform generation against a local model.
 - Generate normalized embeddings from a local model.
+- Answer typed System One decision questions (choice, score, noul) from Clef and pplx-decider models.
 - Opt a generation model into serving embeddings, if capable; otherwise it skips the memory embedding batches reserve.
 - Execute multiple inference requests concurrently through shared `llama.cpp` batches.
 - Support stateless prompt and stateful conversations.

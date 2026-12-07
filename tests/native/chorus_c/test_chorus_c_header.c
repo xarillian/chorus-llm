@@ -9,8 +9,9 @@ int chorus_c_header_smoke(void) {
     bool (*cancel_load)(chorus_runtime*, chorus_load_id) = chorus_cancel_load;
     chorus_load_id (*active_load)(const chorus_runtime*) = chorus_active_load_id;
     chorus_error (*render)(chorus_runtime*, const chorus_request*, chorus_submit_result*) = chorus_render_prompt;
+    chorus_error (*decide)(chorus_runtime*, const chorus_decision_request*, chorus_submit_result*) = chorus_decide;
 
-    if (chorus_abi_version() != 10 || strcmp(chorus_error_name(CHORUS_ERR_SESSION_BUSY), "SessionBusy") != 0)
+    if (chorus_abi_version() != 11 || strcmp(chorus_error_name(CHORUS_ERR_SESSION_BUSY), "SessionBusy") != 0)
         return 1;
     if (chorus_request_set_prompt(NULL, "prompt") != CHORUS_ERR_INVALID_REQUEST)
         return 2;
@@ -27,6 +28,8 @@ int chorus_c_header_smoke(void) {
         return 5;
     if (render(NULL, NULL, NULL) != CHORUS_ERR_INVALID_REQUEST)
         return 6;
+    if (decide(NULL, NULL, NULL) != CHORUS_ERR_INVALID_REQUEST || CHORUS_EVENT_DECISION != 12)
+        return 13;
 
     chorus_error (*count)(chorus_runtime*, const char*, chorus_submit_result*) = chorus_count_message_tokens;
     if (count(NULL, NULL, NULL) != CHORUS_ERR_INVALID_REQUEST)

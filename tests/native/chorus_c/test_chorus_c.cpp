@@ -82,9 +82,9 @@ std::vector<EventSnapshot> wait_events(chorus_runtime* runtime, size_t expected 
     return result;
 }
 
-TEST(ChorusC, Header_is_pure_c_and_uses_abi_ten) {
+TEST(ChorusC, Header_is_pure_c_and_uses_abi_eleven) {
     ASSERT_EQ(chorus_c_header_smoke(), 0);
-    ASSERT_EQ(chorus_abi_version(), uint32_t{10});
+    ASSERT_EQ(chorus_abi_version(), uint32_t{11});
 }
 
 TEST(ChorusC, Builder_local_clears_restore_fresh_echo_request_behavior) {

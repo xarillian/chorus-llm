@@ -44,6 +44,13 @@ struct InferenceRequest {
 
 struct EmbeddingRequest : InferenceRequest {};
 
+/// Asks a decision model typed questions about one state, without a session.
+struct DecisionRequest {
+    DecisionQuery query;
+    int priority = 0; // Higher values indicate higher scheduling priority.
+    ExecutionMode execution = ExecutionMode::Shared;
+};
+
 /// Describes one stateless generation or sessioned chat turn.
 struct GenerationRequest : InferenceRequest {
     // Whether to emit `Chorus::RuntimeEvent::Kind::StreamedToken` and
@@ -76,6 +83,7 @@ struct RuntimeEvent {
         StreamedReasoningToken, // Incremental reasoning text, emitted only for streaming requests.
         Complete,               // Terminal success with complete visible and reasoning output.
         Embedding,              // Terminal success carrying a normalized embedding vector.
+        Decision,               // Terminal success carrying typed answers to every question.
         Error,                  // Terminal request failure.
         HistoryTruncated,       // Prompt fitting omitted stored history messages; stored history is unchanged.
         EngineFailed,           // Engine-wide failure that does not terminate a request.
@@ -106,6 +114,9 @@ struct RuntimeEvent {
 
     // Normalized vector on `Chorus::RuntimeEvent::Kind::Embedding`.
     std::vector<float> embedding;
+
+    // Answers and prompt usage on `Chorus::RuntimeEvent::Kind::Decision`.
+    DecisionResult decision;
 
     // Present only on successful sessioned generation completion.
     std::optional<MessageId> message_id;
@@ -225,6 +236,20 @@ class ChorusRuntime {
 
     /// Submits a stateless embedding request.
     [[nodiscard]] SubmitResult submit(const EmbeddingRequest& request);
+
+    /*
+     * Submits typed questions to a decision model.
+     *
+     * Admission checks only what holds for every provider; model limits such as
+     * option counts and prompt size arrive later as a terminal error. Success
+     * arrives as `Chorus::RuntimeEvent::Kind::Decision` from poll.
+     *
+     * Errors:
+     *  - `Chorus::ChorusError::EngineNotReady`: no initialized engine can accept work.
+     *  - `Chorus::ChorusError::UnsupportedFeature`: the engine does not serve decisions.
+     *  - `Chorus::ChorusError::InvalidRequest`: no questions, a repeated question ID, or empty criteria.
+     */
+    [[nodiscard]] SubmitResult submit(const DecisionRequest& request);
     [[nodiscard]] std::vector<SubmitResult> submit_batch(const std::vector<GenerationRequest>& requests);
     [[nodiscard]] std::vector<SubmitResult> submit_batch(const std::vector<EmbeddingRequest>& requests);
 
@@ -422,6 +447,9 @@ class ChorusRuntime {
         RequestId id, LiveRequest& live, const ChorusSignal::Embedding& embedding, std::vector<RuntimeEvent>& events
     );
     void append_signal_event(
+        RequestId id, LiveRequest& live, const ChorusSignal::Decision& decision, std::vector<RuntimeEvent>& events
+    );
+    void append_signal_event(
         RequestId id, LiveRequest& live, const ChorusSignal::Error& error, std::vector<RuntimeEvent>& events
     );
     void append_engine_failure(std::vector<RuntimeEvent>& events);
@@ -450,7 +478,7 @@ class ChorusRuntime {
     using HistorySnapshot = std::shared_ptr<const HistoryNodes>;
     MessageNodePtr make_node(ConversationMessage message);
 
-    enum class Operation { Generate, Embed, Preview, Count };
+    enum class Operation { Generate, Embed, Decide, Preview, Count };
     SubmitResult admit_generation(const GenerationRequest& request, Operation operation, bool regenerate = false);
     SubmitResult admit(std::unique_ptr<PreparationJob> job, MessageNodePtr replaced_reply = {});
     void finish_turn(const LiveRequest& live, TurnOutcome outcome, const std::string& text);

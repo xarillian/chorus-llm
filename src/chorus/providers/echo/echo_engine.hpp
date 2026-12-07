@@ -22,6 +22,7 @@ namespace Chorus {
  * emits `Chorus::ChorusSignal::Completion` with usage measured in those chunks.
  * Prompt counts cover only the echoed text, which for chat is the last user
  * message, not the conversation. Uncapped output reconstructs that text exactly.
+ * Decisions find every option equally likely and report no input tokens.
  *
  * A worker thread mirrors the asynchronous engine contract without a model or
  * external dependency, keeping the provider seam compiler-enforced and available

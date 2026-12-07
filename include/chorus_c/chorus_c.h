@@ -81,6 +81,8 @@ typedef enum chorus_event_kind {
     CHORUS_EVENT_MODEL_LOAD_PROGRESS = 9,
     CHORUS_EVENT_MODEL_LOADED = 10,
     CHORUS_EVENT_MODEL_LOAD_FAILED = 11,
+    /* text holds the System One response body: {"answers": {...}, "usage": {"input_tokens": N, "output_tokens": 0}}. */
+    CHORUS_EVENT_DECISION = 12,
 } chorus_event_kind;
 
 typedef enum chorus_load_phase {
@@ -162,6 +164,7 @@ typedef struct chorus_capabilities {
     bool streaming;
     bool cancellation;
     bool embeddings;
+    bool decisions;
     bool prompt_rendering;
     bool message_token_counting;
 } chorus_capabilities;
@@ -310,6 +313,13 @@ typedef struct chorus_embedding_request {
     chorus_execution_mode execution;
 } chorus_embedding_request;
 
+typedef struct chorus_decision_request {
+    /* System One request body: {"state": ..., "questions": {...}}; "model" and other unknown keys are ignored. */
+    const char* request_json;
+    int32_t priority;
+    chorus_execution_mode execution;
+} chorus_decision_request;
+
 /* Result strings remain valid until the next submission, load, render, poll, or runtime destruction. */
 CHORUS_API chorus_error
 chorus_generate(chorus_runtime* rt, const chorus_request* req, chorus_submit_result* out_result);
@@ -321,6 +331,9 @@ chorus_embed(chorus_runtime* rt, const chorus_embedding_request* req, chorus_sub
 CHORUS_API chorus_error chorus_embed_batch(
     chorus_runtime* rt, const chorus_embedding_request* reqs, size_t count, chorus_submit_result* out_results
 );
+/* Malformed or media-bearing bodies come back as an error in out_result; answers arrive as CHORUS_EVENT_DECISION. */
+CHORUS_API chorus_error
+chorus_decide(chorus_runtime* rt, const chorus_decision_request* req, chorus_submit_result* out_result);
 CHORUS_API chorus_error
 chorus_regenerate(chorus_runtime* rt, const chorus_request* req, chorus_submit_result* out_result);
 CHORUS_API bool chorus_cancel(chorus_runtime* rt, chorus_request_id request_id);

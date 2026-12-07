@@ -7,6 +7,7 @@
 #include "chorus/providers/llama/llama_batch_sampler.hpp"
 #include "chorus/providers/llama/llama_chat.hpp"
 #include "chorus/providers/llama/llama_chat_renderer.hpp"
+#include "chorus/providers/llama/llama_decision.hpp"
 #include "chorus/providers/llama/llama_generation.hpp"
 #include "chorus/providers/llama/llama_load_config.hpp"
 #include "chorus/providers/llama/llama_log_bridge.hpp"
@@ -17,6 +18,8 @@
 #include "chorus/providers/llama/stop_sequence_filter.hpp"
 #include "wlib/utf8.hpp"
 #include <shared_mutex>
+
+#include <llama-cpp.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -101,6 +104,7 @@ class LlamaScheduler : public Chorus::RequestPreparation {
         std::optional<Chorus::LlamaChatParseStream> parse_stream;
         wlib::Utf8Chunker reasoning_chunker;
         wlib::Utf8Chunker content_chunker;
+        std::optional<Chorus::LlamaDecisionPrompt> decision;
     };
 
     struct PreparedRequest;
@@ -132,6 +136,7 @@ class LlamaScheduler : public Chorus::RequestPreparation {
         std::optional<Chorus::LlamaChatParseStream> parse_stream;
         int32_t max_tokens = -1;
         uint64_t submission_sequence = 0;
+        std::optional<Chorus::LlamaDecisionPrompt> decision;
     };
     using PreparedRequestResult = std::variant<PreparedRequest, Chorus::RequestRejection>;
     struct BatchEntry {
@@ -163,6 +168,9 @@ class LlamaScheduler : public Chorus::RequestPreparation {
         bool& callback_failed
     );
     bool init_context(const Chorus::LlamaLoadConfig& config);
+    bool init_decision_context(const Chorus::LlamaLoadConfig& config);
+    bool create_decision_context(uint32_t micro_batch);
+    bool fit_decision_context(size_t tokens);
     void worker_loop();
     void run_worker();
     bool process_control_requests();
@@ -183,12 +191,19 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     std::vector<int> ordered_active_sequence_ids() const;
     std::vector<Sequence*> ordered_runnable() const;
     std::optional<BatchPlan> build_plan(int32_t generation_budget, int32_t micro_batch_budget) const;
-    void populate_batch(const BatchPlan& plan);
+    bool populate_batch(const BatchPlan& plan);
     int run_inference(const BatchPlan& plan);
     void commit_plan(const BatchPlan& plan);
     void process_generation_plan(const BatchPlan& plan);
     void advance_sequence(Sequence& sequence, llama_token token);
     void process_embedding_plan(const BatchPlan& plan);
+    using DecisionScores = std::variant<std::vector<float>, Chorus::RequestRejection>;
+    std::variant<Chorus::LlamaDecisionPrompt, Chorus::RequestRejection>
+    prepare_decision(const Chorus::DecisionQuery& query) const;
+    bool decide_next();
+    DecisionScores score_jointly(int id, const Chorus::LlamaSpanPrompt& prompt);
+    DecisionScores score_by_labels(const std::vector<Chorus::LlamaLabelPrompt>& questions);
+    std::optional<Chorus::RequestRejection> process_decision_batch(size_t cells);
     bool recover_decode(const BatchPlan& failed);
     std::optional<BatchPlan>
     recovery_plan(const BatchPlan& failed, const Chorus::LlamaRecoverySelection& selection) const;
@@ -218,7 +233,13 @@ class LlamaScheduler : public Chorus::RequestPreparation {
 
     llama_model* model = nullptr;
     llama_context* context = nullptr;
-    Chorus::LlamaUtils::Batch batch;
+    llama_batch_ext_ptr batch;
+    llama_batch_ext_ptr _decision_batch;
+    std::optional<Chorus::LlamaDecisionModel> _decisions;
+    std::optional<Chorus::LlamaLoadConfig> _decision_config;
+    uint32_t _decision_micro_batch = 0;
+    size_t _decision_context_tokens = 0;
+    bool _decision_causal = true;
     std::optional<Chorus::LlamaBatchSampler> _batch_sampler;
     Chorus::LlamaOffloadDeviceList _no_offload_devices{};
     std::unordered_map<int, Sequence> _active_sequences;

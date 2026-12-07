@@ -227,7 +227,7 @@ def make_test_env(base_env):
     return test_env
 
 def make_chorus_c_build_env(base_env):
-    chorus_c_env = base_env.Clone()
+    chorus_c_env = with_host_json_includes(base_env)
     if base_env["platform"] == "windows":
         chorus_c_env.Append(CPPDEFINES=["CHORUS_C_BUILD"])
     return chorus_c_env

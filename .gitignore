@@ -55,3 +55,4 @@
 
 *.dblite
 *.uid
+__pycache__/
