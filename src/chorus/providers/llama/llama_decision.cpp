@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 
 namespace Chorus {
 namespace {
@@ -18,10 +20,10 @@ namespace {
 using json = common_json;
 
 // The template writes these between the pieces of the prompt and at the start of each question or option span.
-const std::string kClefMarker = "<<clef:";
-const std::string kClefSeparator = "<<clef:sep>>";
-const std::string kClefQuestion = "<<clef:question>>";
-const std::string kClefOption = "<<clef:option>>";
+constexpr std::string_view kClefMarker = "<<clef:";
+constexpr std::string_view kClefSeparator = "<<clef:sep>>";
+constexpr std::string_view kClefQuestion = "<<clef:question>>";
+constexpr std::string_view kClefOption = "<<clef:option>>";
 
 constexpr size_t kMaxOptions = 255;
 constexpr size_t kMaxLabels = 255;
@@ -355,7 +357,8 @@ LlamaSpanPrompt LlamaDecisionModel::prepare_joint(
         listed.push_back(template_question(sources[i], questions[i]));
 
     // The template reads raw JSON values with sorted keys, and no marker in the input.
-    json input = replace_text(sort_keys(json{{"state", state}, {"questions", listed}}), kClefMarker, "<<clef ");
+    json input =
+        replace_text(sort_keys(json{{"state", state}, {"questions", listed}}), std::string(kClefMarker), "<<clef ");
     input["images"] = json::array();
     input["sep"] = kClefSeparator;
     input["mark_question"] = kClefQuestion;
@@ -369,7 +372,7 @@ LlamaSpanPrompt LlamaDecisionModel::prepare_joint(
     size_t option_count = 0;
     for (const auto& question : questions)
         option_count += question.options.size();
-    for (std::string piece : string_split(rendered, kClefSeparator)) {
+    for (std::string piece : string_split(rendered, std::string(kClefSeparator))) {
         llama_pool_span_type type = LLAMA_POOL_SPAN_TYPE_DEFAULT;
         if (piece.starts_with(kClefQuestion)) {
             piece.erase(0, kClefQuestion.size());
