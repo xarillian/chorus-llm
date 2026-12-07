@@ -98,6 +98,7 @@ bool llama_model_serves_embeddings(const llama_model* model, const LlamaLoadConf
  *
  * Unset batch sizes become one 4096-token micro-batch, and an unset context holds one such
  * prompt per concurrent request. A requested batch size is honored and caps the prompt.
+ * The micro-batch never exceeds the context, so a smaller context caps the prompt too.
  *
  * Errors:
  *  - `Chorus::ChorusError::UnsupportedOption`: `embeddings` or a pooling type was requested.
