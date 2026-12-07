@@ -79,11 +79,18 @@ Json answers_of(chorus_runtime* runtime, const std::string& body) {
     return outcome.kind == CHORUS_EVENT_DECISION ? Json::parse(outcome.text) : Json();
 }
 
-// Numbers agree to 1e-4; everything else, keys and their order included, agrees exactly.
-void expect_same_answers(const Json& actual, const Json& expected, const std::string& path = "") {
+// Expected numbers are llama-server's on one machine's CPU. Other instruction sets round differently,
+// and over prompts of a thousand tokens or more the answers drift by a few 1e-4. Everything else, keys
+// and their order included, agrees exactly.
+constexpr double kTolerance = 1e-4;
+constexpr double kLongPromptTolerance = 1e-3;
+
+void expect_same_answers(
+    const Json& actual, const Json& expected, double tolerance = kTolerance, const std::string& path = ""
+) {
     if (expected.is_number()) {
         ASSERT_TRUE(actual.is_number()) << path;
-        EXPECT_NEAR(actual.get<double>(), expected.get<double>(), 1e-4) << path;
+        EXPECT_NEAR(actual.get<double>(), expected.get<double>(), tolerance) << path;
         return;
     }
     if (!expected.is_object()) {
@@ -95,7 +102,7 @@ void expect_same_answers(const Json& actual, const Json& expected, const std::st
     auto actual_item = actual.begin();
     for (const auto& [key, value] : expected.items()) {
         EXPECT_EQ(actual_item.key(), key) << path;
-        expect_same_answers(actual_item.value(), value, path + "." + key);
+        expect_same_answers(actual_item.value(), value, tolerance, path + "." + key);
         ++actual_item;
     }
 }
@@ -241,7 +248,8 @@ TEST_F(ChorusCDecisionModelTest, A_prompt_longer_than_any_before_still_answers_l
         ),
         Json::parse(
             R"json({"answers":{"damaged":{"type":"noul","noul":0.7403250828235163},"action":{"type":"choice","choice":"wait","probabilities":{"refund":0.2432695442442619,"replace":0.2634258091783408,"wait":0.4933046465773973},"confidence":0.23995696986609596}},"usage":{"input_tokens":1611,"output_tokens":0}})json"
-        )
+        ),
+        kLongPromptTolerance
     );
     expect_same_answers(
         answers_of(
@@ -309,7 +317,8 @@ TEST_F(ChorusCDecisionModelTest, Label_model_shares_a_prefix_longer_than_a_micro
         ),
         Json::parse(
             R"json({"answers":{"damaged":{"type":"noul","noul":0.5020291624983396},"action":{"type":"choice","choice":"wait","probabilities":{"refund":0.3288944430466217,"replace":0.3326010661119811,"wait":0.3385044908413973},"confidence":0.0077567362620959415}},"usage":{"input_tokens":2784,"output_tokens":0}})json"
-        )
+        ),
+        kLongPromptTolerance
     );
 }
 
@@ -347,7 +356,8 @@ TEST_F(ChorusCDecisionModelTest, Label_model_frees_finished_questions_before_the
         answers_of(runtime.get(), body.dump()),
         Json::parse(
             R"json({"answers":{"damaged":{"type":"noul","noul":0.49602408189411},"action":{"type":"choice","choice":"refund","probabilities":{"refund":0.5015412188390733,"replace":0.4984587811609267},"confidence":0.0030824376781466434},"owner":{"type":"choice","choice":"courier","probabilities":{"courier":0.501790409647976,"depot":0.498209590352024},"confidence":0.003580819295952109}},"usage":{"input_tokens":4631,"output_tokens":0}})json"
-        )
+        ),
+        kLongPromptTolerance
     );
 }
 
