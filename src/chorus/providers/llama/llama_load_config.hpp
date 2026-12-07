@@ -94,7 +94,7 @@ llama_model_params make_llama_model_params(const LlamaLoadConfig& config, LlamaO
 bool llama_model_serves_embeddings(const llama_model* model, const LlamaLoadConfig& config);
 
 /*
- * Fits load settings to a decision model, which reads a whole prompt in one micro-batch.
+ * Fits load settings to a decision model, which may read a whole prompt in one micro-batch.
  *
  * Unset batch sizes become one 4096-token micro-batch, and an unset context holds one such
  * prompt per concurrent request. A requested batch size is honored and caps the prompt.
@@ -104,14 +104,16 @@ bool llama_model_serves_embeddings(const llama_model* model, const LlamaLoadConf
  */
 std::optional<RequestRejection> fit_llama_decision_load_config(LlamaLoadConfig& config);
 
-enum class LlamaOutputs { Logits, Embeddings, DecisionScores };
+enum class LlamaOutputs { Logits, Embeddings, DecisionScores, DecisionLabels };
 
 /*
  * Builds llama.cpp context parameters from normalized load settings.
  *
  * llama.cpp outputs every token of an embedding batch. Without embeddings, each sequence
  * outputs at most one token per batch, and the reserved logits shrink to match. A decision
- * head scores every token of its batch through the embeddings output.
+ * head scores every token of its batch through the embeddings output. A label decision
+ * reads logits like generation, its sequences sharing one KV buffer so a copied prefix
+ * costs nothing.
  */
 llama_context_params make_llama_context_params(const LlamaLoadConfig& config, LlamaOutputs outputs);
 

@@ -197,9 +197,13 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     void process_generation_plan(const BatchPlan& plan);
     void advance_sequence(Sequence& sequence, llama_token token);
     void process_embedding_plan(const BatchPlan& plan);
+    using DecisionScores = std::variant<std::vector<float>, Chorus::RequestRejection>;
     std::variant<Chorus::LlamaDecisionPrompt, Chorus::RequestRejection>
     prepare_decision(const Chorus::DecisionQuery& query) const;
     bool decide_next();
+    DecisionScores score_jointly(int id, const Chorus::LlamaSpanPrompt& prompt);
+    DecisionScores score_by_labels(const std::vector<Chorus::LlamaLabelPrompt>& questions);
+    std::optional<Chorus::RequestRejection> process_decision_batch();
     bool recover_decode(const BatchPlan& failed);
     std::optional<BatchPlan>
     recovery_plan(const BatchPlan& failed, const Chorus::LlamaRecoverySelection& selection) const;
@@ -234,6 +238,8 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     std::optional<Chorus::LlamaDecisionModel> _decisions;
     std::optional<Chorus::LlamaLoadConfig> _decision_config;
     uint32_t _decision_micro_batch = 0;
+    size_t _decision_context_tokens = 0;
+    bool _decision_causal = true;
     std::optional<Chorus::LlamaBatchSampler> _batch_sampler;
     Chorus::LlamaOffloadDeviceList _no_offload_devices{};
     std::unordered_map<int, Sequence> _active_sequences;

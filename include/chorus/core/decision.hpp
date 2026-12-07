@@ -43,7 +43,7 @@ struct DecisionQuestion {
     DecisionCriteria criteria;
 };
 
-/// The questions a decision model answers jointly about one state.
+/// The questions of one decision request, all about one state.
 struct DecisionQuery {
     std::string state_json;
     std::vector<DecisionQuestion> questions;

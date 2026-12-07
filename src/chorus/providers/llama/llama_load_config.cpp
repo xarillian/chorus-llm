@@ -394,6 +394,11 @@ llama_context_params make_llama_context_params(const LlamaLoadConfig& config, Ll
         params.n_outputs_max = config.n_batch;
         params.n_outputs_max_per_seq = 1;
     }
+    if (outputs == LlamaOutputs::DecisionLabels) {
+        params.n_outputs_max = config.max_concurrent_requests;
+        params.n_outputs_max_per_seq = 1;
+        params.kv_unified = true;
+    }
     // Sliding-window layers keep only their window, so their KV barely grows with the context
     // size. A parked conversation resumes only while that window still reaches back from its
     // first changed token, which holds when the next turn appends to the history.

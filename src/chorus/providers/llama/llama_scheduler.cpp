@@ -61,17 +61,23 @@ bool LlamaScheduler::init_context(const Chorus::LlamaLoadConfig& config) {
  * Reserves compute for short decisions first.
  *
  * Compute buffers grow with n_ubatch, partly quadratically, and most decision
- * prompts are far shorter than the n_ubatch they must fit. A model that keeps no
- * state between decisions loses nothing when its context is rebuilt, so it
- * starts small and grows to the prompts it meets, never past n_ubatch.
+ * prompts are far shorter than the n_ubatch they may have to fit. No decision
+ * reuses the state of another, so a rebuilt context loses nothing: it starts
+ * small and grows to the prompts it meets, never past n_ubatch.
  */
 bool LlamaScheduler::init_decision_context(const Chorus::LlamaLoadConfig& config) {
     constexpr uint32_t first_micro_batch = 512;
+    const std::string architecture = Chorus::LlamaUtils::model_metadata(model, "general.architecture");
+    _decision_causal =
+        Chorus::LlamaUtils::model_metadata(model, (architecture + ".attention.causal").c_str()) != "false";
     _decision_config = config;
+    // A causal label model keeps one more sequence for the prefix its questions share; a
+    // non-causal one reads a single question at a time.
+    if (!_decisions->joint())
+        _decision_config->max_concurrent_requests = _decision_causal ? config.max_concurrent_requests + 1 : 1;
     if (!create_decision_context(std::min(config.n_ubatch, first_micro_batch)))
         return false;
-    if (llama_get_memory(context) && _decision_micro_batch < config.n_ubatch)
-        return create_decision_context(config.n_ubatch);
+    _decision_context_tokens = llama_n_ctx(context);
     return true;
 }
 
@@ -82,8 +88,9 @@ bool LlamaScheduler::create_decision_context(uint32_t micro_batch) {
     auto config = _decision_config.value();
     config.n_batch = micro_batch;
     config.n_ubatch = micro_batch;
-    context =
-        llama_init_from_model(model, Chorus::make_llama_context_params(config, Chorus::LlamaOutputs::DecisionScores));
+    const auto outputs =
+        _decisions->joint() ? Chorus::LlamaOutputs::DecisionScores : Chorus::LlamaOutputs::DecisionLabels;
+    context = llama_init_from_model(model, Chorus::make_llama_context_params(config, outputs));
     if (!context) {
         _log.error("Failed to create the decision context", {{"n_ubatch", (int64_t)micro_batch}});
         return false;
@@ -1039,80 +1046,59 @@ LlamaScheduler::prepare_decision(const Chorus::DecisionQuery& query) const {
     const auto* prompt = std::get_if<Chorus::LlamaDecisionPrompt>(&prepared);
     if (!prompt)
         return prepared;
-    const size_t tokens = prompt->tokens.size();
-    if (tokens > static_cast<size_t>(_micro_batch_capacity))
-        return Chorus::RequestRejection{
-            Chorus::ChorusError::InvalidRequest,
-            "The decision prompt has " + std::to_string(tokens) + " tokens but n_ubatch is " +
-                std::to_string(_micro_batch_capacity) + "; a decision must fit one micro-batch."
-        };
-    const auto context_tokens = _model_info ? _model_info->per_request_context : std::nullopt;
-    if (context_tokens && tokens > *context_tokens)
-        return Chorus::RequestRejection{
-            Chorus::ChorusError::InvalidRequest,
-            "The decision prompt has " + std::to_string(tokens) + " tokens but each request's context holds " +
-                std::to_string(*context_tokens) + "; raise context_size."
-        };
+    if (const auto* joint = std::get_if<Chorus::LlamaSpanPrompt>(&prompt->layout)) {
+        const size_t tokens = joint->tokens.size();
+        if (tokens > static_cast<size_t>(_micro_batch_capacity))
+            return Chorus::RequestRejection{
+                Chorus::ChorusError::InvalidRequest,
+                "The decision prompt has " + std::to_string(tokens) + " tokens but n_ubatch is " +
+                    std::to_string(_micro_batch_capacity) + "; a decision must fit one micro-batch."
+            };
+        const auto context_tokens = _model_info ? _model_info->per_request_context : std::nullopt;
+        if (context_tokens && tokens > *context_tokens)
+            return Chorus::RequestRejection{
+                Chorus::ChorusError::InvalidRequest,
+                "The decision prompt has " + std::to_string(tokens) + " tokens but each request's context holds " +
+                    std::to_string(*context_tokens) + "; raise context_size."
+            };
+        return prepared;
+    }
+    const auto& questions = std::get<std::vector<Chorus::LlamaLabelPrompt>>(prompt->layout);
+    for (size_t i = 0; i < questions.size(); ++i) {
+        const size_t tokens = questions[i].tokens.size();
+        const std::string id = prompt->questions[i].id;
+        if (!_decision_causal && tokens > static_cast<size_t>(_micro_batch_capacity))
+            return Chorus::RequestRejection{
+                Chorus::ChorusError::InvalidRequest,
+                "The prompt of question '" + id + "' has " + std::to_string(tokens) + " tokens but n_ubatch is " +
+                    std::to_string(_micro_batch_capacity) + "; this model reads each question in one micro-batch."
+            };
+        if (tokens > _decision_context_tokens)
+            return Chorus::RequestRejection{
+                Chorus::ChorusError::InvalidRequest,
+                "The prompt of question '" + id + "' has " + std::to_string(tokens) + " tokens but the context holds " +
+                    std::to_string(_decision_context_tokens) + "; raise context_size."
+            };
+    }
     return prepared;
 }
 
-// Pool span ids belong to one batch, so each decision runs alone in one micro-batch.
+// Decisions run one at a time; each owns the context while it is read.
 bool LlamaScheduler::decide_next() {
     const auto ids = ordered_active_sequence_ids();
     if (ids.empty())
         return false;
     const int id = ids.front();
     const auto& prompt = _active_sequences.at(id).decision.value();
-    if (!fit_decision_context(prompt.tokens.size())) {
-        if (_active_sequences.contains(id)) {
-            std::vector<PendingSignal> signals;
-            retire_sequence(
-                id,
-                Chorus::ChorusSignal::Error{
-                    Chorus::ChorusError::ContextInit,
-                    "The decision context could not grow to " + std::to_string(prompt.tokens.size()) + " tokens."
-                },
-                signals
-            );
-            emit_signals(std::move(signals));
-        }
+    auto scores = std::holds_alternative<Chorus::LlamaSpanPrompt>(prompt.layout)
+                      ? score_jointly(id, std::get<Chorus::LlamaSpanPrompt>(prompt.layout))
+                      : score_by_labels(std::get<std::vector<Chorus::LlamaLabelPrompt>>(prompt.layout));
+    if (!_active_sequences.contains(id))
         return true;
-    }
-    llama_batch_ext* entries = _decision_batch.get();
-    llama_batch_ext_clear(entries);
-    for (size_t index = 0; index < prompt.tokens.size(); ++index) {
-        const int32_t entry = llama_batch_ext_add_token(entries, id, prompt.tokens[index]);
-        const auto position = static_cast<llama_pos>(index);
-        const int32_t span = prompt.spans[index];
-        const bool last = index + 1 == prompt.tokens.size();
-        if (entry < 0 || !llama_batch_ext_set_pos(entries, entry, &position) ||
-            (last && !llama_batch_ext_set_output_logits(entries, entry, true)) ||
-            (span != 0 && !(llama_batch_ext_set_pool_span(entries, entry, span) &&
-                            llama_batch_ext_set_pool_span_type(
-                                entries, span, static_cast<llama_pool_span_type>(prompt.span_types[span - 1])
-                            ))))
-            throw std::logic_error("decision prompt does not fit its batch");
-    }
-    const int rc = llama_process(context, LLAMA_PROCESS_TYPE_DECODE, entries);
-    if (rc != 0 && rc != 1) {
-        _log.error("Decision decode failed", {{"code", (int64_t)rc}});
-        fail_all(Chorus::ChorusError::Decode);
-        return true;
-    }
     std::variant<Chorus::DecisionResult, Chorus::RequestRejection> outcome =
-        Chorus::RequestRejection{Chorus::ChorusError::Decode, recovery_capacity_message()};
-    if (rc == 0) {
-        std::vector<float> scores;
-        for (size_t span = 1; span <= prompt.span_types.size(); ++span) {
-            if (prompt.span_types[span - 1] != LLAMA_POOL_SPAN_TYPE_DECISION_OPTION)
-                continue;
-            const float* output = llama_get_embeddings_pool_span(context, static_cast<int32_t>(span));
-            if (!output)
-                break;
-            scores.push_back(output[0]);
-        }
-        outcome = _decisions->answer(prompt, scores);
-    }
+        std::holds_alternative<Chorus::RequestRejection>(scores)
+            ? decltype(outcome){std::get<Chorus::RequestRejection>(std::move(scores))}
+            : _decisions->answer(prompt, std::get<std::vector<float>>(scores));
     std::vector<PendingSignal> signals;
     bool cancelled;
     {
@@ -1129,6 +1115,172 @@ bool LlamaScheduler::decide_next() {
         );
     emit_signals(std::move(signals));
     return true;
+}
+
+std::optional<Chorus::RequestRejection> LlamaScheduler::process_decision_batch() {
+    const int rc = llama_process(context, LLAMA_PROCESS_TYPE_DECODE, _decision_batch.get());
+    if (rc == 0)
+        return std::nullopt;
+    if (rc != 1) {
+        _log.error("Decision decode failed", {{"code", (int64_t)rc}});
+        fail_all(Chorus::ChorusError::Decode);
+    }
+    return Chorus::RequestRejection{Chorus::ChorusError::Decode, recovery_capacity_message()};
+}
+
+// Pool span ids belong to one batch, so the whole prompt is read in one micro-batch.
+LlamaScheduler::DecisionScores LlamaScheduler::score_jointly(int id, const Chorus::LlamaSpanPrompt& prompt) {
+    if (!fit_decision_context(prompt.tokens.size()))
+        return Chorus::RequestRejection{
+            Chorus::ChorusError::ContextInit,
+            "The decision context could not grow to " + std::to_string(prompt.tokens.size()) + " tokens."
+        };
+    llama_batch_ext* entries = _decision_batch.get();
+    llama_batch_ext_clear(entries);
+    for (size_t index = 0; index < prompt.tokens.size(); ++index) {
+        const int32_t entry = llama_batch_ext_add_token(entries, id, prompt.tokens[index]);
+        const auto position = static_cast<llama_pos>(index);
+        const int32_t span = prompt.spans[index];
+        const bool last = index + 1 == prompt.tokens.size();
+        if (entry < 0 || !llama_batch_ext_set_pos(entries, entry, &position) ||
+            (last && !llama_batch_ext_set_output_logits(entries, entry, true)) ||
+            (span != 0 && !(llama_batch_ext_set_pool_span(entries, entry, span) &&
+                            llama_batch_ext_set_pool_span_type(
+                                entries, span, static_cast<llama_pool_span_type>(prompt.span_types[span - 1])
+                            ))))
+            throw std::logic_error("decision prompt does not fit its batch");
+    }
+    if (auto failure = process_decision_batch())
+        return *failure;
+    std::vector<float> scores;
+    for (size_t span = 1; span <= prompt.span_types.size(); ++span) {
+        if (prompt.span_types[span - 1] != LLAMA_POOL_SPAN_TYPE_DECISION_OPTION)
+            continue;
+        const float* output = llama_get_embeddings_pool_span(context, static_cast<int32_t>(span));
+        if (!output)
+            break;
+        scores.push_back(output[0]);
+    }
+    return scores;
+}
+
+namespace {
+
+constexpr llama_seq_id kSharedPrefixSequence = 0;
+
+// Each question keeps at least one token of its own, so a lone question shares nothing.
+size_t shared_prefix(const std::vector<Chorus::LlamaLabelPrompt>& questions) {
+    if (questions.size() < 2)
+        return 0;
+    const auto& first = questions.front().tokens;
+    size_t shared = first.size() - 1;
+    for (const auto& question : questions) {
+        const auto [end, unused] = std::ranges::mismatch(first, question.tokens);
+        shared = std::min({shared, question.tokens.size() - 1, static_cast<size_t>(end - first.begin())});
+    }
+    return shared;
+}
+
+} // namespace
+
+/*
+ * Reads each question's label logits at the last token of its prompt.
+ *
+ * As in llama-server, a causal model evaluates the prefix the questions share
+ * once and continues each question from a copy of it, several side by side. A
+ * non-causal model attends to the whole prompt at once, so each question runs
+ * alone in one micro-batch: llama.cpp may split a batch of several sequences
+ * into equal-length pieces, which would cut a question apart.
+ */
+LlamaScheduler::DecisionScores LlamaScheduler::score_by_labels(const std::vector<Chorus::LlamaLabelPrompt>& questions) {
+    const size_t shared = _decision_causal ? shared_prefix(questions) : 0;
+    if (!_decision_causal) {
+        const size_t longest =
+            std::ranges::max(questions, {}, [](const auto& q) { return q.tokens.size(); }).tokens.size();
+        if (!fit_decision_context(longest))
+            return Chorus::RequestRejection{
+                Chorus::ChorusError::ContextInit,
+                "The decision context could not grow to " + std::to_string(longest) + " tokens."
+            };
+    }
+    llama_memory_t memory = llama_get_memory(context);
+    llama_memory_clear(memory, true);
+    llama_batch_ext* entries = _decision_batch.get();
+    size_t batched = 0;
+    const auto add = [&](llama_seq_id sequence, llama_token token, size_t index, bool output) {
+        const auto position = static_cast<llama_pos>(index);
+        const int32_t entry = llama_batch_ext_add_token(entries, sequence, token);
+        if (entry < 0 || !llama_batch_ext_set_pos(entries, entry, &position) ||
+            (output && !llama_batch_ext_set_output_logits(entries, entry, true)))
+            throw std::logic_error("decision prompt does not fit its batch");
+        ++batched;
+        return entry;
+    };
+    const auto clear = [&] {
+        llama_batch_ext_clear(entries);
+        batched = 0;
+    };
+
+    clear();
+    for (size_t index = 0; index < shared; ++index) {
+        add(kSharedPrefixSequence, questions.front().tokens[index], index, false);
+        if (batched == _decision_micro_batch || index + 1 == shared) {
+            if (auto failure = process_decision_batch())
+                return *failure;
+            clear();
+        }
+    }
+
+    std::vector<std::vector<float>> answers(questions.size());
+    const size_t lanes = _decision_causal ? _max_concurrent_requests : 1;
+    for (size_t next = 0; next < questions.size();) {
+        size_t end = next;
+        size_t cells = shared;
+        while (end < questions.size() && end - next < lanes &&
+               (end == next || cells + questions[end].tokens.size() - shared <= _decision_context_tokens))
+            cells += questions[end++].tokens.size() - shared;
+
+        std::vector<std::pair<size_t, int32_t>> outputs; // question, batch entry
+        const auto read_outputs = [&]() -> std::optional<Chorus::RequestRejection> {
+            if (auto failure = process_decision_batch())
+                return failure;
+            for (const auto& [question, entry] : outputs) {
+                const float* logits = llama_get_logits_ith(context, entry);
+                if (!logits)
+                    return Chorus::RequestRejection{Chorus::ChorusError::Decode, "The decision logits are missing."};
+                for (const llama_token label : questions[question].labels)
+                    answers[question].push_back(logits[label]);
+            }
+            outputs.clear();
+            clear();
+            return std::nullopt;
+        };
+        for (size_t question = next; question < end; ++question) {
+            const auto lane = static_cast<llama_seq_id>(question - next + (_decision_causal ? 1 : 0));
+            llama_memory_seq_rm(memory, lane, -1, -1);
+            if (shared > 0)
+                llama_memory_seq_cp(memory, kSharedPrefixSequence, lane, -1, -1);
+            const auto& tokens = questions[question].tokens;
+            for (size_t index = shared; index < tokens.size(); ++index) {
+                const bool last = index + 1 == tokens.size();
+                const int32_t entry = add(lane, tokens[index], index, last);
+                if (last)
+                    outputs.emplace_back(question, entry);
+                if (batched == _decision_micro_batch)
+                    if (auto failure = read_outputs())
+                        return *failure;
+            }
+        }
+        if (batched > 0)
+            if (auto failure = read_outputs())
+                return *failure;
+        next = end;
+    }
+
+    std::vector<float> scores;
+    for (const auto& answer : answers)
+        scores.insert(scores.end(), answer.begin(), answer.end());
+    return scores;
 }
 
 std::optional<LlamaScheduler::BatchPlan>

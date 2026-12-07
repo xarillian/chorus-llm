@@ -24,6 +24,7 @@ using RuntimePtr = std::unique_ptr<chorus_runtime, RuntimeDeleter>;
 using OptionsPtr = std::unique_ptr<chorus_options, OptionsDeleter>;
 
 constexpr const char* kTinyClef = "tests/models/tiny-clef-for-testing-Q4_0.gguf";
+constexpr const char* kTinyPplx = "tests/models/tiny-pplx-decider-v1-27b-for-testing-Q4_0.gguf";
 
 struct Outcome {
     chorus_event_kind kind = CHORUS_EVENT_ERROR;
@@ -248,6 +249,67 @@ TEST_F(ChorusCDecisionModelTest, A_prompt_longer_than_any_before_still_answers_l
             R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"
         ),
         short_answer
+    );
+}
+
+TEST_F(ChorusCDecisionModelTest, Label_model_answers_single_questions_like_llama_server_with_choices_in_caller_order) {
+    const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyPplx);
+    expect_same_answers(
+        answers_of(
+            runtime.get(),
+            R"json({"state":"The customer says the package arrived crushed and asks for their money back.","questions":{"intent":{"type":"choice","instructions":"What does the customer want?","criteria":{"replacement":"Send a new item","refund":"Return the money","apology":null}}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"intent":{"type":"choice","choice":"refund","probabilities":{"replacement":0.32211548759885156,"refund":0.3425200190422219,"apology":0.3353644933589265},"confidence":0.013780028563332878}},"usage":{"input_tokens":160,"output_tokens":0}})json"
+        )
+    );
+    expect_same_answers(
+        answers_of(
+            runtime.get(),
+            R"json({"state":{"ticket":{"priority":"high","body":"Server is down for every user"},"channel":"pager"},"questions":{"urgency":{"type":"score","instructions":"How urgent is this ticket?","criteria":["Not urgent","Somewhat urgent","Urgent",{"label":"Critical","note":"page on-call"},"Outage"]}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"urgency":{"type":"score","score":2.001725215320883,"legend":{"0":"Not urgent","1":"Somewhat urgent","2":"Urgent","3":{"label":"Critical","note":"page on-call"},"4":"Outage"},"probabilities":{"0":0.19514504117007414,"1":0.20208956267279413,"2":0.20392746265505007,"3":0.20357100667033776,"4":0.19526692683174382},"confidence":0.011262912211026932}},"usage":{"input_tokens":204,"output_tokens":0}})json"
+        )
+    );
+    expect_same_answers(
+        answers_of(
+            runtime.get(),
+            R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"moved":{"type":"noul","noul":0.5104629979002061}},"usage":{"input_tokens":129,"output_tokens":0}})json"
+        )
+    );
+}
+
+TEST_F(ChorusCDecisionModelTest, Label_model_answers_several_questions_like_llama_server_in_turn_or_side_by_side) {
+    for (const int64_t side_by_side : {1, 2}) {
+        OptionsPtr options(chorus_options_new());
+        ASSERT_EQ(chorus_options_set_int(options.get(), "max_concurrent_requests", side_by_side), CHORUS_OK);
+        const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyPplx, options.get());
+        expect_same_answers(
+            answers_of(
+                runtime.get(),
+                R"json({"model":"ignored","state":[{"role":"user","content":"I love the new update but the app crashes on login."}],"questions":{"sentiment":{"type":"choice","instructions":"Overall sentiment","criteria":{"positive":null,"negative":null,"mixed":"Both praise and complaint"}},"bug":{"type":"noul","instructions":{"question":"Is a bug reported?"},"criteria":{"true":"A defect is described","false":"No defect"}},"severity":{"type":"score","instructions":"How severe is the reported problem?","criteria":["none","minor","major"]}}})json"
+            ),
+            Json::parse(
+                R"json({"answers":{"sentiment":{"type":"choice","choice":"mixed","probabilities":{"positive":0.32453202377745105,"negative":0.3373978360745953,"mixed":0.3380701401479538},"confidence":0.007105210221930696},"bug":{"type":"noul","noul":0.5074161804210868},"severity":{"type":"score","score":1.009338157684636,"legend":{"0":"none","1":"minor","2":"major"},"probabilities":{"0":0.32593842656799804,"1":0.3387849891793678,"2":0.3352765842526341},"confidence":0.008177483769051697}},"usage":{"input_tokens":472,"output_tokens":0}})json"
+            )
+        );
+    }
+}
+
+TEST_F(ChorusCDecisionModelTest, Label_model_shares_a_prefix_longer_than_a_micro_batch_and_answers_like_llama_server) {
+    const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyPplx);
+    expect_same_answers(
+        answers_of(
+            runtime.get(),
+            R"json({"state":"Entry 1: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 2: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 3: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 4: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 5: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 6: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 7: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 8: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 9: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 10: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 11: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 12: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 13: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 14: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 15: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 16: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 17: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 18: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 19: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 20: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 21: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 22: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 23: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 24: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 25: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 26: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 27: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 28: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 29: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 30: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 31: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 32: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 33: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 34: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 35: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 36: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 37: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 38: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 39: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 40: the courier scanned the parcel at depot 4 and noted a dented corner.","questions":{"damaged":{"type":"noul","instructions":"Was the parcel damaged?"},"action":{"type":"choice","instructions":"What should support do?","criteria":{"refund":"Return the money","replace":"Send a new item","wait":null}}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"damaged":{"type":"noul","noul":0.5020291624983396},"action":{"type":"choice","choice":"wait","probabilities":{"refund":0.3288944430466217,"replace":0.3326010661119811,"wait":0.3385044908413973},"confidence":0.0077567362620959415}},"usage":{"input_tokens":2784,"output_tokens":0}})json"
+        )
     );
 }
 
