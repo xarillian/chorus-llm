@@ -38,7 +38,7 @@ struct Run {
     std::string stderr_text;
 };
 
-std::string quoted(const std::string& text) {
+std::string in_double_quotes(const std::string& text) {
     return "\"" + text + "\"";
 }
 
@@ -79,15 +79,15 @@ Run run_chorus_decide(const Lines& arguments, const Lines& input) {
 #if defined(_WIN32)
     executable += ".exe";
 #endif
-    std::string command = quoted(executable.string());
+    std::string command = in_double_quotes(executable.string());
     for (const auto& argument : arguments)
-        command += " " + quoted(argument);
-    command += " < " + quoted((scratch / "stdin.jsonl").string());
-    command += " > " + quoted((scratch / "stdout.jsonl").string());
-    command += " 2> " + quoted((scratch / "stderr.txt").string());
+        command += " " + in_double_quotes(argument);
+    command += " < " + in_double_quotes((scratch / "stdin.jsonl").string());
+    command += " > " + in_double_quotes((scratch / "stdout.jsonl").string());
+    command += " 2> " + in_double_quotes((scratch / "stderr.txt").string());
 #if defined(_WIN32)
     // cmd.exe strips the outer pair of quotes from a command that starts with one.
-    command = quoted(command);
+    command = in_double_quotes(command);
 #endif
 
     Run run;
