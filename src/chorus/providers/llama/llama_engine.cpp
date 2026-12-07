@@ -17,6 +17,7 @@ EngineCapabilities llama_provider_capabilities() {
     capabilities.streaming = true;
     capabilities.cancellation = true;
     capabilities.embeddings = true;
+    capabilities.decisions = true;
     capabilities.prompt_rendering = true;
     capabilities.message_token_counting = true;
     capabilities.common_generation_options = llama_common_generation_option_names();

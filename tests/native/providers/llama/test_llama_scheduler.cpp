@@ -400,7 +400,7 @@ TEST(LlamaScheduler, load_option_CPU_placement_disables_every_offload_path) {
     Chorus::LlamaOffloadDeviceList no_offload_devices{};
 
     const auto model = Chorus::make_llama_model_params(load, no_offload_devices);
-    const auto context = Chorus::make_llama_context_params(load, false);
+    const auto context = Chorus::make_llama_context_params(load, Chorus::LlamaOutputs::Logits);
 
     ASSERT_EQ(model.n_gpu_layers, int32_t{0});
     ASSERT_TRUE(model.devices == no_offload_devices.data());
@@ -417,7 +417,7 @@ TEST(LlamaScheduler, load_option_GPU_placement_preserves_upstream_device_selecti
     Chorus::LlamaOffloadDeviceList no_offload_devices{};
 
     const auto model = Chorus::make_llama_model_params(load, no_offload_devices);
-    const auto context = Chorus::make_llama_context_params(load, false);
+    const auto context = Chorus::make_llama_context_params(load, Chorus::LlamaOutputs::Logits);
 
     ASSERT_EQ(model.n_gpu_layers, int32_t{17});
     ASSERT_EQ(model.main_gpu, int32_t{2});
@@ -441,7 +441,7 @@ TEST(LlamaScheduler, load_option_context_params_forward_exact_values) {
     load.n_batch = 96;
     load.n_ubatch = 32;
     load.pooling = LLAMA_POOLING_TYPE_LAST;
-    const auto params = Chorus::make_llama_context_params(load, false);
+    const auto params = Chorus::make_llama_context_params(load, Chorus::LlamaOutputs::Logits);
     ASSERT_EQ(params.n_ctx, uint32_t{4096});
     ASSERT_EQ(params.n_seq_max, uint32_t{3});
     ASSERT_EQ(params.n_threads, int32_t{6});

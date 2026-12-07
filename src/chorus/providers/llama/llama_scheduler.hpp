@@ -7,6 +7,7 @@
 #include "chorus/providers/llama/llama_batch_sampler.hpp"
 #include "chorus/providers/llama/llama_chat.hpp"
 #include "chorus/providers/llama/llama_chat_renderer.hpp"
+#include "chorus/providers/llama/llama_decision.hpp"
 #include "chorus/providers/llama/llama_generation.hpp"
 #include "chorus/providers/llama/llama_load_config.hpp"
 #include "chorus/providers/llama/llama_log_bridge.hpp"
@@ -17,6 +18,8 @@
 #include "chorus/providers/llama/stop_sequence_filter.hpp"
 #include "wlib/utf8.hpp"
 #include <shared_mutex>
+
+#include <llama-cpp.h>
 
 #include <atomic>
 #include <condition_variable>
@@ -101,6 +104,7 @@ class LlamaScheduler : public Chorus::RequestPreparation {
         std::optional<Chorus::LlamaChatParseStream> parse_stream;
         wlib::Utf8Chunker reasoning_chunker;
         wlib::Utf8Chunker content_chunker;
+        std::optional<Chorus::LlamaDecisionPrompt> decision;
     };
 
     struct PreparedRequest;
@@ -132,6 +136,7 @@ class LlamaScheduler : public Chorus::RequestPreparation {
         std::optional<Chorus::LlamaChatParseStream> parse_stream;
         int32_t max_tokens = -1;
         uint64_t submission_sequence = 0;
+        std::optional<Chorus::LlamaDecisionPrompt> decision;
     };
     using PreparedRequestResult = std::variant<PreparedRequest, Chorus::RequestRejection>;
     struct BatchEntry {
@@ -189,6 +194,9 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     void process_generation_plan(const BatchPlan& plan);
     void advance_sequence(Sequence& sequence, llama_token token);
     void process_embedding_plan(const BatchPlan& plan);
+    std::variant<Chorus::LlamaDecisionPrompt, Chorus::RequestRejection>
+    prepare_decision(const Chorus::DecisionQuery& query) const;
+    bool decide_next();
     bool recover_decode(const BatchPlan& failed);
     std::optional<BatchPlan>
     recovery_plan(const BatchPlan& failed, const Chorus::LlamaRecoverySelection& selection) const;
@@ -219,6 +227,8 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     llama_model* model = nullptr;
     llama_context* context = nullptr;
     Chorus::LlamaUtils::Batch batch;
+    llama_batch_ext_ptr _decision_batch;
+    std::optional<Chorus::LlamaDecisionModel> _decisions;
     std::optional<Chorus::LlamaBatchSampler> _batch_sampler;
     Chorus::LlamaOffloadDeviceList _no_offload_devices{};
     std::unordered_map<int, Sequence> _active_sequences;

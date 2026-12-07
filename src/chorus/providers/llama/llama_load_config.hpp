@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -24,6 +25,7 @@ int32_t llama_default_thread_count();
 struct LlamaLoadConfig {
     std::string weights_path;     // Path to the GGUF model file.
     uint32_t context_size = 2048; // Total context window in tokens, divided among active sequences.
+    bool context_size_explicit = false;
     int32_t thread_count = llama_default_thread_count(); // Number of CPU threads available to inference.
     bool use_gpu = true;              // Whether GPU acceleration is allowed. False guarantees CPU-only execution.
     int32_t gpu_layers = -1;          // Model layers assigned to the GPU. Zero means none; a negative value means all.
@@ -31,6 +33,7 @@ struct LlamaLoadConfig {
     uint32_t max_concurrent_requests = 1;
     uint32_t n_batch = 2048;        // Maximum total tokens combined into one inference batch.
     uint32_t n_ubatch = 512;        // Maximum physical sub-batch size. Must not exceed n_batch.
+    bool batch_sizes_explicit = false; // Whether n_batch or n_ubatch is a requested value rather than a default.
     int32_t main_gpu = 0;           // Requested zero-based primary GPU index.
     bool main_gpu_explicit = false; // Whether main_gpu is a requested value rather than a default.
     enum llama_pooling_type pooling = LLAMA_POOLING_TYPE_UNSPECIFIED;
@@ -89,11 +92,25 @@ llama_model_params make_llama_model_params(const LlamaLoadConfig& config, LlamaO
 bool llama_model_serves_embeddings(const llama_model* model, const LlamaLoadConfig& config);
 
 /*
+ * Fits load settings to a decision model, which reads a whole prompt in one micro-batch.
+ *
+ * Unset batch sizes become one 4096-token micro-batch, and an unset context holds one such
+ * prompt per concurrent request. A requested batch size is honored and caps the prompt.
+ *
+ * Errors:
+ *  - `Chorus::ChorusError::UnsupportedOption`: `embeddings` or a pooling type was requested.
+ */
+std::optional<RequestRejection> fit_llama_decision_load_config(LlamaLoadConfig& config);
+
+enum class LlamaOutputs { Logits, Embeddings, DecisionScores };
+
+/*
  * Builds llama.cpp context parameters from normalized load settings.
  *
  * llama.cpp outputs every token of an embedding batch. Without embeddings, each sequence
- * outputs at most one token per batch, and the reserved logits shrink to match.
+ * outputs at most one token per batch, and the reserved logits shrink to match. A decision
+ * head scores every token of its batch through the embeddings output.
  */
-llama_context_params make_llama_context_params(const LlamaLoadConfig& config, bool serves_embeddings);
+llama_context_params make_llama_context_params(const LlamaLoadConfig& config, LlamaOutputs outputs);
 
 } // namespace Chorus

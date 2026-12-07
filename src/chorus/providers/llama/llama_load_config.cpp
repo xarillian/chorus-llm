@@ -65,6 +65,7 @@ std::optional<RequestRejection> assign_bounded_integer(
 }
 
 std::optional<RequestRejection> apply_context_size(LlamaLoadConfig& config, const ProviderOptionValue& option) {
+    config.context_size_explicit = true;
     return assign_bounded_integer(
         config.context_size,
         std::get<int64_t>(option),
@@ -114,6 +115,7 @@ apply_max_concurrent_requests(LlamaLoadConfig& config, const ProviderOptionValue
 }
 
 std::optional<RequestRejection> apply_n_batch(LlamaLoadConfig& config, const ProviderOptionValue& option) {
+    config.batch_sizes_explicit = true;
     return assign_bounded_integer(
         config.n_batch,
         std::get<int64_t>(option),
@@ -125,6 +127,7 @@ std::optional<RequestRejection> apply_n_batch(LlamaLoadConfig& config, const Pro
 }
 
 std::optional<RequestRejection> apply_n_ubatch(LlamaLoadConfig& config, const ProviderOptionValue& option) {
+    config.batch_sizes_explicit = true;
     return assign_bounded_integer(
         config.n_ubatch,
         std::get<int64_t>(option),
@@ -359,7 +362,22 @@ bool llama_model_serves_embeddings(const llama_model* model, const LlamaLoadConf
     return pooling != LLAMA_POOLING_TYPE_NONE && pooling != LLAMA_POOLING_TYPE_UNSPECIFIED;
 }
 
-llama_context_params make_llama_context_params(const LlamaLoadConfig& config, bool serves_embeddings) {
+std::optional<RequestRejection> fit_llama_decision_load_config(LlamaLoadConfig& config) {
+    if (config.embeddings)
+        return unsupported("Decision models do not serve embeddings; leave 'embeddings' off.");
+    if (config.pooling != LLAMA_POOLING_TYPE_UNSPECIFIED && config.pooling != LLAMA_POOLING_TYPE_NONE)
+        return unsupported("Decision models score every token; leave 'pooling' at model or none.");
+    constexpr uint32_t decision_micro_batch = 4096;
+    // Tokens past the micro-batch can never join a decision, so the batch shrinks to it.
+    if (!config.batch_sizes_explicit)
+        config.n_ubatch = decision_micro_batch;
+    config.n_batch = config.n_ubatch;
+    if (!config.context_size_explicit)
+        config.context_size = config.n_ubatch * config.max_concurrent_requests;
+    return std::nullopt;
+}
+
+llama_context_params make_llama_context_params(const LlamaLoadConfig& config, LlamaOutputs outputs) {
     llama_context_params params = llama_context_default_params();
     params.n_ctx = config.context_size;
     params.n_seq_max = config.max_concurrent_requests;
@@ -368,7 +386,13 @@ llama_context_params make_llama_context_params(const LlamaLoadConfig& config, bo
     params.n_batch = config.n_batch;
     params.n_ubatch = config.n_ubatch;
     params.pooling_type = config.pooling;
-    params.n_outputs_max = serves_embeddings ? 0 : config.max_concurrent_requests;
+    params.n_outputs_max = outputs == LlamaOutputs::Logits ? config.max_concurrent_requests : 0;
+    if (outputs == LlamaOutputs::DecisionScores) {
+        params.embeddings = true;
+        params.pooling_type = LLAMA_POOLING_TYPE_NONE;
+        params.n_outputs_max = config.n_batch;
+        params.n_outputs_max_per_seq = 1;
+    }
     // Sliding-window layers keep only their window, so their KV barely grows with the context
     // size. A parked conversation resumes only while that window still reaches back from its
     // first changed token, which holds when the next turn appends to the history.
