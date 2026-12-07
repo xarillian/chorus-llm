@@ -115,7 +115,7 @@ apply_max_concurrent_requests(LlamaLoadConfig& config, const ProviderOptionValue
 }
 
 std::optional<RequestRejection> apply_n_batch(LlamaLoadConfig& config, const ProviderOptionValue& option) {
-    config.batch_sizes_explicit = true;
+    config.n_batch_explicit = true;
     return assign_bounded_integer(
         config.n_batch,
         std::get<int64_t>(option),
@@ -127,7 +127,7 @@ std::optional<RequestRejection> apply_n_batch(LlamaLoadConfig& config, const Pro
 }
 
 std::optional<RequestRejection> apply_n_ubatch(LlamaLoadConfig& config, const ProviderOptionValue& option) {
-    config.batch_sizes_explicit = true;
+    config.n_ubatch_explicit = true;
     return assign_bounded_integer(
         config.n_ubatch,
         std::get<int64_t>(option),
@@ -334,8 +334,9 @@ std::variant<LlamaLoadConfig, RequestRejection> parse_llama_load_config(const Ch
         }
     }
 
-    if (out.n_ubatch > out.n_batch)
+    if (out.n_ubatch > out.n_batch && out.n_batch_explicit)
         return unsupported("Llama load option 'n_ubatch' must not exceed 'n_batch'.");
+    out.n_batch = std::max(out.n_batch, out.n_ubatch);
     if (!out.use_gpu && out.gpu_layers_explicit && out.gpu_layers != 0)
         return unsupported("Llama load option 'gpu_layers' must be zero when 'use_gpu' is false.");
     if (!out.use_gpu && out.main_gpu_explicit)
@@ -369,7 +370,7 @@ std::optional<RequestRejection> fit_llama_decision_load_config(LlamaLoadConfig& 
         return unsupported("Decision models score every token; leave 'pooling' at model or none.");
     constexpr uint32_t decision_micro_batch = 4096;
     // Tokens past the micro-batch can never join a decision, so the batch shrinks to it.
-    if (!config.batch_sizes_explicit)
+    if (!config.n_ubatch_explicit)
         config.n_ubatch = decision_micro_batch;
     config.n_batch = config.n_ubatch;
     if (!config.context_size_explicit)

@@ -192,6 +192,12 @@ TEST(LlamaLoadOptions, Llama_n_ubatch_must_not_exceed_n_batch) {
     }
 }
 
+TEST(LlamaLoadOptions, Llama_default_n_batch_grows_to_a_larger_n_ubatch) {
+    const auto parsed = parse({{"n_ubatch", int64_t{4096}}});
+    ASSERT_TRUE(std::holds_alternative<Chorus::LlamaLoadConfig>(parsed));
+    ASSERT_EQ(std::get<Chorus::LlamaLoadConfig>(parsed).n_batch, 4096U);
+}
+
 TEST(LlamaLoadOptions, Llama_CPU_rejects_explicit_GPU_controls) {
     for (const auto& [key, value] : std::vector<std::pair<std::string, int64_t>>{
              {"main_gpu", 0},
