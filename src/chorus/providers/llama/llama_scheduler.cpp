@@ -198,7 +198,10 @@ std::optional<Chorus::InitializationFailure> LlamaScheduler::initialize(
         }
         if (control.stop_token.stop_requested())
             return fail(cancelled());
-        batch.initialize(_batch_capacity, 0, static_cast<int32_t>(_max_concurrent_requests));
+        // A decision model rebuilds its context as prompts grow and never generates, so only other models keep a
+        // batch bound to the context.
+        if (!_decisions)
+            batch.reset(llama_batch_ext_init(context));
         _batch_sampler.emplace(
             static_cast<size_t>(load_config.thread_count), llama_vocab_n_tokens(llama_model_get_vocab(model))
         );
@@ -868,11 +871,13 @@ LlamaScheduler::build_plan(int32_t generation_budget, int32_t micro_batch_budget
     return plan;
 }
 
-void LlamaScheduler::populate_batch(const BatchPlan& plan) {
-    auto& value = batch.get();
-    value.n_tokens = 0;
-    for (const auto& entry : plan.entries)
-        Chorus::LlamaUtils::batch_add_seq(value, entry.token, entry.sequence_id, entry.position, entry.logits);
+bool LlamaScheduler::populate_batch(const BatchPlan& plan) {
+    llama_batch_ext_clear(batch.get());
+    return std::ranges::all_of(plan.entries, [this](const auto& entry) {
+        return Chorus::LlamaUtils::batch_add_seq(
+            batch.get(), entry.token, entry.sequence_id, entry.position, entry.logits
+        );
+    });
 }
 
 int LlamaScheduler::run_inference(const BatchPlan& plan) {
@@ -894,7 +899,8 @@ int LlamaScheduler::run_inference(const BatchPlan& plan) {
     }
 #endif
     llama_set_embeddings(context, plan.type == Chorus::RequestType::Embedding);
-    const int rc = llama_decode(context, batch.get());
+    // A token the batch refuses is the invalid input llama_process reports as -1.
+    const int rc = populate_batch(plan) ? llama_process(context, LLAMA_PROCESS_TYPE_DECODE, batch.get()) : -1;
     if (rc != 0)
         _log.error("Decode failed", {{"code", (int64_t)rc}});
     return rc;
@@ -1357,7 +1363,6 @@ bool LlamaScheduler::recover_decode(const BatchPlan& failed) {
         auto retry = recovery_plan(failed, selection);
         if (!retry)
             return false;
-        populate_batch(*retry);
         const int rc = run_inference(*retry);
         if (rc == 0) {
             commit_plan(*retry);
@@ -1411,7 +1416,6 @@ void LlamaScheduler::run_worker() {
             });
             continue;
         }
-        populate_batch(*plan);
         const int rc = run_inference(*plan);
         if (rc == 0) {
             commit_plan(*plan);

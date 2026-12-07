@@ -177,6 +177,17 @@ static void report(const Attempt& a, bool loaded) {
     );
     std::fflush(stdout);
 }
+static bool decode_one(llama_context* ctx, llama_token token) {
+    auto* batch = llama_batch_ext_init(ctx);
+    const llama_pos position = 0;
+    const int32_t entry = llama_batch_ext_add_token(batch, 0, token);
+    const bool decoded = entry >= 0 && llama_batch_ext_set_pos(batch, entry, &position) &&
+                         llama_batch_ext_set_output_logits(batch, entry, true) &&
+                         llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0 &&
+                         llama_get_logits_ith(ctx, 0) != nullptr;
+    llama_batch_ext_free(batch);
+    return decoded;
+}
 static int check_batch_conversion(const char* model_path) {
     auto params = llama_model_default_params();
     params.n_gpu_layers = 0;
@@ -196,7 +207,9 @@ static int check_batch_conversion(const char* model_path) {
     llama_token tokens[8];
     for (auto& token : tokens)
         token = llama_vocab_bos(llama_model_get_vocab(model));
-    auto batch = llama_batch_get_one(tokens, 8);
+    llama_batch batch{};
+    batch.n_tokens = 8;
+    batch.token = tokens;
     int failures = 0;
     for (int fail_at : {2, 8, 16}) {
         batch_allocation_attempts = batch_allocations = batch_frees = 0;
@@ -221,8 +234,7 @@ static int check_batch_conversion(const char* model_path) {
         if (!threw || batch_allocations == 0 || batch_allocations != batch_frees)
             ++failures;
     }
-    const bool decoded =
-        llama_decode(ctx, llama_batch_get_one(tokens, 1)) == 0 && llama_get_logits_ith(ctx, 0) != nullptr;
+    const bool decoded = decode_one(ctx, tokens[0]);
     std::printf("BATCH decode=%d\n", decoded);
     llama_free(ctx);
     llama_model_free(model);
@@ -294,8 +306,7 @@ int main(int argc, char** argv) {
             if (ctx) {
                 auto token = llama_vocab_bos(llama_model_get_vocab(model));
                 if (token >= 0)
-                    used = llama_decode(ctx, llama_batch_get_one(&token, 1)) == 0 &&
-                           llama_get_logits_ith(ctx, 0) != nullptr;
+                    used = decode_one(ctx, token);
                 llama_free(ctx);
             }
         }

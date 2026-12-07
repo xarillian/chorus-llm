@@ -191,7 +191,7 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     std::vector<int> ordered_active_sequence_ids() const;
     std::vector<Sequence*> ordered_runnable() const;
     std::optional<BatchPlan> build_plan(int32_t generation_budget, int32_t micro_batch_budget) const;
-    void populate_batch(const BatchPlan& plan);
+    bool populate_batch(const BatchPlan& plan);
     int run_inference(const BatchPlan& plan);
     void commit_plan(const BatchPlan& plan);
     void process_generation_plan(const BatchPlan& plan);
@@ -233,7 +233,7 @@ class LlamaScheduler : public Chorus::RequestPreparation {
 
     llama_model* model = nullptr;
     llama_context* context = nullptr;
-    Chorus::LlamaUtils::Batch batch;
+    llama_batch_ext_ptr batch;
     llama_batch_ext_ptr _decision_batch;
     std::optional<Chorus::LlamaDecisionModel> _decisions;
     std::optional<Chorus::LlamaLoadConfig> _decision_config;

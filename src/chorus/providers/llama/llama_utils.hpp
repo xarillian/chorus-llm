@@ -30,35 +30,6 @@ template <typename Reader> inline std::string read_string(Reader&& reader) {
 }
 } // namespace detail
 
-class Batch {
-  public:
-    Batch() = default;
-    Batch(const Batch&) = delete;
-    Batch& operator=(const Batch&) = delete;
-
-    ~Batch() { reset(); }
-
-    void initialize(int32_t token_capacity, int32_t embedding_size, int32_t max_sequences) {
-        reset();
-        _batch = llama_batch_init(token_capacity, embedding_size, max_sequences);
-        _initialized = true;
-    }
-
-    void reset() {
-        if (!_initialized)
-            return;
-        llama_batch_free(_batch);
-        _batch = {};
-        _initialized = false;
-    }
-
-    llama_batch& get() { return _batch; }
-
-  private:
-    llama_batch _batch{};
-    bool _initialized = false;
-};
-
 inline std::string model_metadata(const llama_model* model, const char* key) {
     return detail::read_string([model, key](char* buffer, std::size_t size) {
         return llama_model_meta_val_str(model, key, buffer, size);
@@ -71,13 +42,17 @@ inline std::string model_description(const llama_model* model) {
     });
 }
 
-inline void batch_add_seq(llama_batch& batch, llama_token token, int seq_id, int pos, bool logits) {
-    batch.token[batch.n_tokens] = token;
-    batch.pos[batch.n_tokens] = pos;
-    batch.n_seq_id[batch.n_tokens] = 1;
-    batch.seq_id[batch.n_tokens][0] = seq_id;
-    batch.logits[batch.n_tokens] = static_cast<int8_t>(logits);
-    batch.n_tokens++;
+/*
+ * Appends one token of one sequence to a batch.
+ *
+ * Returns:
+ *  - `true`: the batch holds the token at `pos`, with logits when `logits` is set.
+ *  - `false`: the batch is full, or the token or `seq_id` is outside the context's range.
+ */
+inline bool batch_add_seq(llama_batch_ext* batch, llama_token token, llama_seq_id seq_id, llama_pos pos, bool logits) {
+    const int32_t entry = llama_batch_ext_add_token(batch, seq_id, token);
+    return entry >= 0 && llama_batch_ext_set_pos(batch, entry, &pos) &&
+           llama_batch_ext_set_output_logits(batch, entry, logits);
 }
 
 inline std::optional<std::vector<llama_token>>

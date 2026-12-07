@@ -122,7 +122,7 @@ std::optional<RequestRejection> apply_n_batch(LlamaLoadConfig& config, const Pro
         1,
         std::numeric_limits<int32_t>::max(),
         "Llama load option 'n_batch' must be greater than zero.",
-        "Llama load option 'n_batch' does not fit llama_batch_init's capacity."
+        "Llama load option 'n_batch' must fit a 32-bit signed integer."
     );
 }
 
