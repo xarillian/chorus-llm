@@ -73,7 +73,7 @@ bool LlamaScheduler::init_decision_context(const Chorus::LlamaLoadConfig& config
     _decision_config = config;
     // A causal label model keeps one more sequence for the prefix its questions share; a
     // non-causal one reads a single question at a time.
-    if (!_decisions->joint())
+    if (!_decisions.value().joint())
         _decision_config->max_concurrent_requests = _decision_causal ? config.max_concurrent_requests + 1 : 1;
     if (!create_decision_context(std::min(config.n_ubatch, first_micro_batch)))
         return false;
@@ -89,7 +89,7 @@ bool LlamaScheduler::create_decision_context(uint32_t micro_batch) {
     config.n_batch = micro_batch;
     config.n_ubatch = micro_batch;
     const auto outputs =
-        _decisions->joint() ? Chorus::LlamaOutputs::DecisionScores : Chorus::LlamaOutputs::DecisionLabels;
+        _decisions.value().joint() ? Chorus::LlamaOutputs::DecisionScores : Chorus::LlamaOutputs::DecisionLabels;
     context = llama_init_from_model(model, Chorus::make_llama_context_params(config, outputs));
     if (!context) {
         _log.error("Failed to create the decision context", {{"n_ubatch", (int64_t)micro_batch}});
@@ -1098,7 +1098,7 @@ bool LlamaScheduler::decide_next() {
     std::variant<Chorus::DecisionResult, Chorus::RequestRejection> outcome =
         std::holds_alternative<Chorus::RequestRejection>(scores)
             ? decltype(outcome){std::get<Chorus::RequestRejection>(std::move(scores))}
-            : _decisions->answer(prompt, std::get<std::vector<float>>(scores));
+            : _decisions.value().answer(prompt, std::get<std::vector<float>>(scores));
     std::vector<PendingSignal> signals;
     bool cancelled;
     {
