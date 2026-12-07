@@ -125,7 +125,7 @@ Provider configuration schemas belong to the provider. Declare option names, typ
 | Runtime | `include/chorus/runtime/`, `src/chorus/runtime/` |
 | Providers | `src/chorus/providers/<provider>/` |
 | Provider factory | `include/chorus/engine_factory.hpp`, `src/chorus/engine_factory.cpp` |
-| Host adapters | `src/godot_chorus/` (Godot), `plugin/` (editor shell); `include/chorus_c/`, `src/chorus_c/` (C ABI) |
+| Host adapters | `src/godot_chorus/` (Godot), `plugin/` (editor shell); `include/chorus_c/`, `src/chorus_c/` (C ABI); `src/chorus_decide/` (decision CLI over the C ABI) |
 | Composition roots | Each host adapter's initialization path |
 | Generic utilities | `src/wlib/` |
 | Tests | `tests/`, mirroring the layers |

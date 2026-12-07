@@ -369,12 +369,14 @@ std::optional<RequestRejection> fit_llama_decision_load_config(LlamaLoadConfig& 
     if (config.pooling != LLAMA_POOLING_TYPE_UNSPECIFIED && config.pooling != LLAMA_POOLING_TYPE_NONE)
         return unsupported("Decision models score every token; leave 'pooling' at model or none.");
     constexpr uint32_t decision_micro_batch = 4096;
-    // Tokens past the micro-batch can never join a decision, so the batch shrinks to it.
     if (!config.n_ubatch_explicit)
         config.n_ubatch = decision_micro_batch;
-    config.n_batch = config.n_ubatch;
     if (!config.context_size_explicit)
         config.context_size = config.n_ubatch * config.max_concurrent_requests;
+    // llama.cpp quietly shrinks a causal batch to the context, so a larger micro-batch would admit
+    // prompts that cannot decode. Tokens past the micro-batch never join a decision either.
+    config.n_ubatch = std::min(config.n_ubatch, config.context_size);
+    config.n_batch = config.n_ubatch;
     return std::nullopt;
 }
 

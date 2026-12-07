@@ -11,7 +11,7 @@ Start at `include/chorus/runtime/runtime.hpp` for the public C++ API and
 - `include/chorus/runtime/`, `src/chorus/runtime/`: host-independent orchestration built only on core contracts.
 - `src/chorus/providers/`: concrete inference providers. `echo/` is the dependency-free reference provider; `llama/` owns the `llama.cpp` integration.
 - `include/chorus/engine_factory.hpp`, `src/chorus/engine_factory.cpp`: the sole catalog and construction boundary for concrete providers.
-- `src/godot_chorus/`, `plugin/`: the Godot host adapter and distributable addon; `include/chorus_c/`, `src/chorus_c/` provide the C host adapter.
+- `src/godot_chorus/`, `plugin/`: the Godot host adapter and distributable addon; `include/chorus_c/`, `src/chorus_c/` provide the C host adapter; `src/chorus_decide/` is the `chorus-decide` command-line host built on it.
 - `src/wlib/`: standard-library-only generic utilities.
 - `tests/native/`, `tests/godot/`: native layer tests and Godot integration tests. Real-model fixtures live in `tests/models/`.
 - `SConstruct`, `justfile`, `tools/`: build graph, common commands, and build helpers. Generated outputs belong in `bin/`; vendored dependencies in `third-party/` are not project source.

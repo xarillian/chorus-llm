@@ -121,6 +121,7 @@ Builds are written to `bin/`:
 
 - `libgodot_chorus` is the Godot extension.
 - `libchorus_c` is the C ABI for native applications. Its header is `include/chorus_c/chorus_c.h`.
+- `chorus-decide` answers System One decision requests from a Clef or pplx-decider model, one JSON Lines request per stdin line and one response line on stdout, in input order. Run `bin/chorus-decide --help` for its usage.
 
 The default target is a debug build. For release, run 
 - `just release` for Vulkan,
