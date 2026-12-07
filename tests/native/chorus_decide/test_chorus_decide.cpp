@@ -187,4 +187,25 @@ TEST_F(ChorusDecideModelTest, A_prompt_beyond_the_context_size_fails_as_its_own_
     }
 }
 
+TEST_F(ChorusDecideModelTest, A_prompt_past_the_default_limit_answers_once_the_context_size_holds_it) {
+    std::string long_state;
+    for (int i = 0; i < 300; ++i)
+        long_state += "The courier left the parcel at the side door again. ";
+    const std::string request = Json{
+        {"state", long_state},
+        {"questions", {{"moved", {{"type", "noul"}, {"instructions", "Was the parcel delivered?"}}}}}
+    }.dump();
+
+    const auto at_default = run_chorus_decide({kTinyPplx}, {request});
+    const auto widened = run_chorus_decide({"--context-size", "8192", kTinyPplx}, {request});
+
+    ASSERT_EQ(at_default.stdout_lines.size(), 1U);
+    EXPECT_NE(error_of(at_default.stdout_lines[0]).value("message", "").find("4096"), std::string::npos)
+        << at_default.stdout_lines[0];
+    ASSERT_EQ(widened.stdout_lines.size(), 1U);
+    const auto answer = Json::parse(widened.stdout_lines[0]);
+    ASSERT_TRUE(answer.contains("answers")) << widened.stdout_lines[0];
+    EXPECT_GT(answer["usage"].value("input_tokens", 0), 4096) << widened.stdout_lines[0];
+}
+
 } // namespace

@@ -97,7 +97,9 @@ bool llama_model_serves_embeddings(const llama_model* model, const LlamaLoadConf
  * Fits load settings to a decision model, which may read a whole prompt in one micro-batch.
  *
  * Unset batch sizes become one 4096-token micro-batch, and an unset context holds one such
- * prompt per concurrent request. A requested batch size is honored and caps the prompt.
+ * prompt per concurrent request. With an explicit context, unset batch sizes become the
+ * context's share per concurrent request instead. A requested batch size is honored and caps
+ * the prompt.
  * The micro-batch never exceeds the context, so a smaller context caps the prompt too.
  *
  * Errors:

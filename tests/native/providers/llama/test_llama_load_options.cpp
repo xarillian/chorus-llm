@@ -234,4 +234,45 @@ TEST(LlamaLoadOptions, Llama_GPU_prerequisites_are_dropped_when_CPU_is_selected)
     ASSERT_TRUE(std::holds_alternative<Chorus::LlamaLoadConfig>(parse(resolved)));
 }
 
+Chorus::LlamaLoadConfig fitted_decision_config(
+    std::optional<uint32_t> context_size, uint32_t concurrent_requests, std::optional<uint32_t> n_ubatch = std::nullopt
+) {
+    Chorus::LlamaLoadConfig config;
+    config.max_concurrent_requests = concurrent_requests;
+    if (context_size) {
+        config.context_size = *context_size;
+        config.context_size_explicit = true;
+    }
+    if (n_ubatch) {
+        config.n_ubatch = *n_ubatch;
+        config.n_ubatch_explicit = true;
+    }
+    EXPECT_FALSE(Chorus::fit_llama_decision_load_config(config).has_value());
+    return config;
+}
+
+TEST(LlamaLoadOptions, Decision_defaults_hold_one_4096_token_prompt_per_request) {
+    const auto config = fitted_decision_config(std::nullopt, 2);
+
+    EXPECT_EQ(config.n_ubatch, 4096U);
+    EXPECT_EQ(config.n_batch, 4096U);
+    EXPECT_EQ(config.context_size, 8192U);
+}
+
+TEST(LlamaLoadOptions, Decision_explicit_context_sets_each_requests_prompt_limit) {
+    const auto alone = fitted_decision_config(16384, 1);
+    const auto shared = fitted_decision_config(16384, 2);
+
+    EXPECT_EQ(alone.n_ubatch, 16384U);
+    EXPECT_EQ(alone.n_batch, 16384U);
+    EXPECT_EQ(shared.n_ubatch, 8192U);
+}
+
+TEST(LlamaLoadOptions, Decision_explicit_micro_batch_caps_the_prompt_inside_a_larger_context) {
+    const auto config = fitted_decision_config(16384, 1, 2048);
+
+    EXPECT_EQ(config.n_ubatch, 2048U);
+    EXPECT_EQ(config.context_size, 16384U);
+}
+
 } // namespace
