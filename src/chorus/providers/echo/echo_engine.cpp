@@ -112,6 +112,29 @@ std::vector<float> make_echo_embedding(const std::string& prompt) {
         value = static_cast<float>(value / norm);
     return values;
 }
+
+// An echo engine has no opinion, so every option is equally likely and the first one wins ties.
+DecisionResult make_echo_decision(const DecisionQuery& query) {
+    DecisionResult result;
+    for (const auto& question : query.questions) {
+        DecisionAnswer answer{question.id, NoulAnswer{0.5}};
+        if (const auto* choice = std::get_if<ChoiceCriteria>(&question.criteria)) {
+            ChoiceAnswer uniform{choice->options.front().key};
+            for (const auto& option : choice->options)
+                uniform.probabilities.push_back({option.key, 1.0 / static_cast<double>(choice->options.size())});
+            answer.answer = std::move(uniform);
+        } else if (const auto* score = std::get_if<ScoreCriteria>(&question.criteria)) {
+            const auto levels = score->level_descriptions_json.size();
+            answer.answer = ScoreAnswer{
+                static_cast<double>(levels - 1) / 2.0,
+                score->level_descriptions_json,
+                std::vector<double>(levels, 1.0 / static_cast<double>(levels)),
+            };
+        }
+        result.answers.push_back(std::move(answer));
+    }
+    return result;
+}
 } // namespace
 
 struct EchoEngine::Preparation : RequestPreparation {
@@ -194,6 +217,7 @@ EngineCapabilities EchoEngine::capabilities() const {
     caps.streaming = true;
     caps.cancellation = true;
     caps.embeddings = true;
+    caps.decisions = true;
     caps.common_generation_options = {"max_tokens"};
     return caps;
 }
@@ -221,6 +245,8 @@ std::optional<RequestRejection> EchoEngine::Preparation::validate_request(const 
             return RequestRejection{ChorusError::InvalidRequest, "Embedding prompts must not be empty."};
         return std::nullopt;
     }
+    if (request.type == RequestType::Decision)
+        return std::nullopt;
     for (const auto& message : request.messages) {
         if (!message_role_name(message.role))
             return RequestRejection{ChorusError::InvalidRequest, "Chat message role is invalid."};
@@ -392,6 +418,8 @@ void EchoEngine::worker_loop() {
         ChorusSignal::Event success = ChorusSignal::Completion{};
         if (req.type == RequestType::Embedding) {
             success = ChorusSignal::Embedding{make_echo_embedding(req.prompt)};
+        } else if (req.type == RequestType::Decision) {
+            success = ChorusSignal::Decision{make_echo_decision(req.decision)};
         } else if (req.gen_config.max_tokens != 0) {
             const std::string text = select_echo_text(req);
             const auto chunks = echo_chunks(text);

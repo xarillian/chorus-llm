@@ -302,6 +302,9 @@ void GodotChorus::_process(double /*delta*/) {
             emit_signal("embedding_complete", event.request_id, session, values);
             break;
         }
+        case Chorus::RuntimeEvent::Kind::Decision:
+            // This adapter submits no decisions.
+            break;
         case Chorus::RuntimeEvent::Kind::Error:
             emit_signal(
                 "generation_error", event.request_id, session, to_godot(event.error), to_godot_string(event.text)

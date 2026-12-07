@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cassert>
 #include <limits>
+#include <string_view>
+#include <unordered_set>
 
 namespace Chorus {
 namespace {
@@ -14,6 +16,30 @@ SubmitResult rejection(ChorusError error, std::string message) {
     result.error = error;
     result.message = std::move(message);
     return result;
+}
+
+std::optional<std::string> decision_query_problem(const DecisionQuery& query) {
+    if (query.state_json.empty())
+        return "A decision needs a state.";
+    if (query.questions.empty())
+        return "A decision needs at least one question.";
+    std::unordered_set<std::string_view> ids;
+    for (const auto& question : query.questions) {
+        if (!ids.insert(question.id).second)
+            return "Decision question '" + question.id + "' is asked more than once.";
+        if (const auto* choice = std::get_if<ChoiceCriteria>(&question.criteria)) {
+            std::unordered_set<std::string_view> keys;
+            for (const auto& option : choice->options)
+                if (!keys.insert(option.key).second)
+                    return "Decision question '" + question.id + "' repeats option '" + option.key + "'.";
+            if (keys.empty())
+                return "Decision question '" + question.id + "' has no options.";
+        } else if (const auto* score = std::get_if<ScoreCriteria>(&question.criteria)) {
+            if (score->level_descriptions_json.empty())
+                return "Decision question '" + question.id + "' has no levels.";
+        }
+    }
+    return std::nullopt;
 }
 
 bool valid_content(const MessageContent& content) {
@@ -206,6 +232,23 @@ SubmitResult ChorusRuntime::submit(const EmbeddingRequest& request) {
     job->request.type = RequestType::Embedding;
     job->request.session_id = request.session_id;
     job->request.prompt = request.prompt;
+    job->request.priority = request.priority;
+    job->request.execution = request.execution;
+    return admit(std::move(job));
+}
+
+SubmitResult ChorusRuntime::submit(const DecisionRequest& request) {
+    assert_host_thread();
+    if (!is_loaded())
+        return not_ready();
+    if (!_lifetime->preparation->capabilities.decisions)
+        return rejection(ChorusError::UnsupportedFeature, "The loaded engine does not serve decisions.");
+    if (auto problem = decision_query_problem(request.query))
+        return rejection(ChorusError::InvalidRequest, std::move(*problem));
+    auto job = std::make_unique<PreparationJob>();
+    job->operation = Operation::Decide;
+    job->request.type = RequestType::Decision;
+    job->request.decision = request.query;
     job->request.priority = request.priority;
     job->request.execution = request.execution;
     return admit(std::move(job));
@@ -441,7 +484,7 @@ void ChorusRuntime::append_signal_event(
             {id,
              live.session_id,
              RuntimeEvent::Kind::Error,
-             "Provider emitted a token for an embedding request.",
+             "Provider emitted a token outside a generation.",
              ChorusError::Unknown}
         );
         retire_request(id);
@@ -466,7 +509,7 @@ void ChorusRuntime::append_signal_event(
             {id,
              live.session_id,
              RuntimeEvent::Kind::Error,
-             "Provider emitted a completion for an embedding request.",
+             "Provider emitted a completion outside a generation.",
              ChorusError::Unknown}
         );
         retire_request(id);
@@ -492,7 +535,7 @@ void ChorusRuntime::append_signal_event(
             {id,
              live.session_id,
              RuntimeEvent::Kind::Error,
-             "Provider emitted an embedding for a generation request.",
+             "Provider emitted an embedding for another request kind.",
              ChorusError::Unknown}
         );
         retire_request(id);
@@ -500,6 +543,27 @@ void ChorusRuntime::append_signal_event(
     }
     RuntimeEvent event{id, live.session_id, RuntimeEvent::Kind::Embedding};
     event.embedding = embedding.values;
+    events.push_back(std::move(event));
+    retire_request(id);
+}
+
+void ChorusRuntime::append_signal_event(
+    RequestId id, LiveRequest& live, const ChorusSignal::Decision& decision, std::vector<RuntimeEvent>& events
+) {
+    if (live.operation != Operation::Decide) {
+        finish_turn(live, TurnOutcome::Errored, "");
+        events.push_back(
+            {id,
+             live.session_id,
+             RuntimeEvent::Kind::Error,
+             "Provider emitted a decision for another request kind.",
+             ChorusError::Unknown}
+        );
+        retire_request(id);
+        return;
+    }
+    RuntimeEvent event{id, live.session_id, RuntimeEvent::Kind::Decision};
+    event.decision = decision.result;
     events.push_back(std::move(event));
     retire_request(id);
 }

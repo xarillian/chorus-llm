@@ -57,6 +57,19 @@ TEST(Runtime, Runtime_load_engine_success_and_is_loaded) {
     ASSERT_EQ(err.events.back().kind, Chorus::RuntimeEvent::Kind::ModelLoaded);
 }
 
+TEST(Runtime, Decision_on_an_engine_without_decisions_is_refused_before_admission) {
+    Chorus::ChorusRuntime runtime;
+    ASSERT_TRUE(load_runtime(runtime, std::make_unique<SyncMockEngine>(), make_config()).ok());
+    Chorus::DecisionRequest request;
+    request.query.state_json = "\"The door is open.\"";
+    request.query.questions.push_back({"open", "\"Is the door open?\"", Chorus::NoulCriteria{}});
+
+    auto result = runtime.submit(request);
+
+    ASSERT_EQ(result.error, Chorus::ChorusError::UnsupportedFeature);
+    ASSERT_EQ(result.request_id, -1);
+}
+
 TEST(Runtime, Runtime_load_engine_null_engine_is_InvalidRequest) {
     Chorus::ChorusRuntime runtime;
     auto err = load_runtime(runtime, nullptr, make_config());

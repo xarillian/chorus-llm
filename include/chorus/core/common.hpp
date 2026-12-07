@@ -9,6 +9,7 @@
 #include <variant>
 #include <vector>
 
+#include "chorus/core/decision.hpp"
 #include "chorus/core/generation_config.hpp"
 #include "chorus/core/identity.hpp"
 #include "chorus/core/log.hpp"
@@ -33,7 +34,7 @@ enum class ChorusError {
     SessionBusy,
 };
 
-enum class RequestType { Generate, Embedding };
+enum class RequestType { Generate, Embedding, Decision };
 
 enum class ExecutionMode { Shared, Exclusive };
 
@@ -114,8 +115,9 @@ struct GenerationUsage {
  *
  * Generations emit zero or more `Chorus::ChorusSignal::Token` signals, then
  * `Chorus::ChorusSignal::Completion` with usage. Embedding requests emit only
- * `Chorus::ChorusSignal::Embedding` with their normalized vector. Failure or
- * cancellation ends either kind with `Chorus::ChorusSignal::Error`, without
+ * `Chorus::ChorusSignal::Embedding` with their normalized vector, and decision
+ * requests only `Chorus::ChorusSignal::Decision` with their answers. Failure or
+ * cancellation ends any kind with `Chorus::ChorusSignal::Error`, without
  * usage or result; only generation tokens may precede it. A signal of the wrong
  * request kind ends the request with `Chorus::ChorusError::Unknown` at the
  * runtime boundary.
@@ -139,12 +141,16 @@ struct ChorusSignal {
         std::vector<float> values;
     };
 
+    struct Decision {
+        DecisionResult result;
+    };
+
     struct Error {
         ChorusError code;
         std::string message;
     };
 
-    using Event = std::variant<Token, Completion, Embedding, Error>;
+    using Event = std::variant<Token, Completion, Embedding, Decision, Error>;
 
     ChorusSignal(RequestId id, Event event) : request_id(id), event(std::move(event)) {}
 
@@ -171,6 +177,7 @@ struct ChorusRequest {
     ExecutionMode execution = ExecutionMode::Shared;
 
     std::vector<ChatMessage> messages;
+    DecisionQuery decision; // Read only by `Chorus::RequestType::Decision`.
     std::optional<std::string> chat_template; // A selected template overrides the model's embedded template.
 
     GenerationConfig gen_config;
