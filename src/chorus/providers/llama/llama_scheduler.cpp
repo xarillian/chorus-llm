@@ -1233,6 +1233,7 @@ LlamaScheduler::DecisionScores LlamaScheduler::score_by_labels(const std::vector
 
     std::vector<std::vector<float>> answers(questions.size());
     const size_t lanes = _decision_causal ? _max_concurrent_requests : 1;
+    const llama_seq_id first_lane = _decision_causal ? kSharedPrefixSequence + 1 : 0;
     for (size_t next = 0; next < questions.size();) {
         size_t end = next;
         size_t cells = shared;
@@ -1255,9 +1256,11 @@ LlamaScheduler::DecisionScores LlamaScheduler::score_by_labels(const std::vector
             clear();
             return std::nullopt;
         };
+        // Every lane leaves, not only those this group reuses, or finished questions keep their cells.
+        for (size_t lane = 0; lane < lanes; ++lane)
+            llama_memory_seq_rm(memory, static_cast<llama_seq_id>(lane + first_lane), -1, -1);
         for (size_t question = next; question < end; ++question) {
-            const auto lane = static_cast<llama_seq_id>(question - next + (_decision_causal ? 1 : 0));
-            llama_memory_seq_rm(memory, lane, -1, -1);
+            const auto lane = static_cast<llama_seq_id>(question - next + first_lane);
             if (shared > 0)
                 llama_memory_seq_cp(memory, kSharedPrefixSequence, lane, -1, -1);
             const auto& tokens = questions[question].tokens;

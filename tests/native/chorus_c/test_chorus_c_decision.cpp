@@ -313,6 +313,44 @@ TEST_F(ChorusCDecisionModelTest, Label_model_shares_a_prefix_longer_than_a_micro
     );
 }
 
+TEST_F(ChorusCDecisionModelTest, Label_model_frees_finished_questions_before_the_next_side_by_side_group) {
+    OptionsPtr options(chorus_options_new());
+    ASSERT_EQ(chorus_options_set_int(options.get(), "max_concurrent_requests", 2), CHORUS_OK);
+    ASSERT_EQ(chorus_options_set_int(options.get(), "context_size", 2048), CHORUS_OK);
+    const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyPplx, options.get());
+    std::string state;
+    for (int entry = 1; entry <= 40; ++entry)
+        state += std::string(entry > 1 ? " " : "") + "Entry " + std::to_string(entry) +
+                 ": the courier scanned the parcel at depot " + std::to_string((entry - 1) % 7) + ".";
+    const auto details = [](int words) {
+        std::string text;
+        for (int word = 0; word < words; ++word)
+            text += std::string(word > 0 ? " " : "") + "detail" + std::to_string(word % 9);
+        return text;
+    };
+    // The prompts share about 995 tokens and end in 25, 750 and 870 of their own: the first two fit
+    // the context side by side, and the third fits only once the second has left it.
+    Json body{{"state", state}, {"questions", Json::object()}};
+    body["questions"]["damaged"] = {{"type", "noul"}, {"instructions", "Damaged?"}};
+    body["questions"]["action"] = {
+        {"type", "choice"},
+        {"instructions", "What should support do about the parcel?"},
+        {"criteria", {{"refund", details(120)}, {"replace", details(120)}}}
+    };
+    body["questions"]["owner"] = {
+        {"type", "choice"},
+        {"instructions", "Which team should own the follow-up?"},
+        {"criteria", {{"courier", details(140)}, {"depot", details(140)}}}
+    };
+
+    expect_same_answers(
+        answers_of(runtime.get(), body.dump()),
+        Json::parse(
+            R"json({"answers":{"damaged":{"type":"noul","noul":0.49602408189411},"action":{"type":"choice","choice":"refund","probabilities":{"refund":0.5015412188390733,"replace":0.4984587811609267},"confidence":0.0030824376781466434},"owner":{"type":"choice","choice":"courier","probabilities":{"courier":0.501790409647976,"depot":0.498209590352024},"confidence":0.003580819295952109}},"usage":{"input_tokens":4631,"output_tokens":0}})json"
+        )
+    );
+}
+
 TEST_F(ChorusCDecisionModelTest, Decision_model_refuses_generation) {
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     chorus_request* request = chorus_request_new();
