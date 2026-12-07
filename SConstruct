@@ -177,6 +177,7 @@ def with_host_json_includes(base_env):
 VariantDir("bin/obj/chorus",       "src/chorus",       duplicate=0)
 VariantDir("bin/obj/godot_chorus", "src/godot_chorus", duplicate=0)
 VariantDir("bin/obj/chorus_c",     "src/chorus_c",     duplicate=0)
+VariantDir("bin/obj/chorus_decide", "src/chorus_decide", duplicate=0)
 VariantDir("bin/obj/host_settings", "src/host_settings", duplicate=0)
 VariantDir("bin/obj/tests",        "tests",            duplicate=0)
 if needs_googletest:
@@ -189,6 +190,7 @@ sources_echo    = Glob("bin/obj/chorus/providers/echo/*.cpp")
 sources_llama   = Glob("bin/obj/chorus/providers/llama/*.cpp")
 sources_godot   = Glob("bin/obj/godot_chorus/*.cpp")
 sources_c       = Glob("bin/obj/chorus_c/*.cpp")
+sources_decide  = Glob("bin/obj/chorus_decide/*.cpp")
 sources_host_settings = Glob("bin/obj/host_settings/*.cpp")
 sources_chorus  = sources_echo + sources_core + sources_factory + sources_runtime
 sources_tests   = (
@@ -197,6 +199,7 @@ sources_tests   = (
     Glob("bin/obj/tests/native/wlib/*.cpp") +
     Glob("bin/obj/tests/native/core/*.cpp") +
     Glob("bin/obj/tests/native/chorus_c/*.cpp") +
+    Glob("bin/obj/tests/native/chorus_decide/*.cpp") +
     Glob("bin/obj/tests/native/host_settings/*.cpp") +
     Glob("bin/obj/tests/native/factory/*.cpp") +
     Glob("bin/obj/tests/native/providers/echo/*.cpp") +
@@ -364,6 +367,7 @@ if "compiledb" in COMMAND_LINE_TARGETS:
     env.Object(sources_core + sources_factory + sources_runtime + sources_echo + sources_godot)
     with_host_json_includes(env).Object(sources_host_settings)
     make_chorus_c_build_env(env).SharedObject(sources_c)
+    make_chorus_c_build_env(env).Object(sources_decide)
     with_llama_includes(env).Object(sources_llama)
     compiledb_test_env = make_chorus_c_build_env(make_test_env(env))
     compiledb_test_env.Object(sources_tests + sources_tests_c)
@@ -380,19 +384,28 @@ if "test" in COMMAND_LINE_TARGETS:
 
     test_env.Append(LIBS=llama_libs)
 
-    llama_test_objects = with_llama_includes(test_env).Object(sources_llama + sources_tests_llama)
+    llama_test_env = with_llama_includes(test_env)
+    llama_test_objects = llama_test_env.Object(sources_llama)
+    llama_suite_objects = llama_test_env.Object(sources_tests_llama)
+    chorus_test_objects = test_env.Object(sources_chorus)
     chorus_c_test_objects = test_env.Object(sources_c)
     host_codec_test_objects = with_host_json_includes(test_env).Object(sources_host_settings)
     googletest_objects = test_env.Object(sources_googletest)
 
     test_program = test_env.Program(
         target="bin/run_tests",
-        source=sources_chorus + chorus_c_test_objects + host_codec_test_objects + sources_tests + sources_tests_c + llama_test_objects + googletest_objects,
+        source=chorus_test_objects + chorus_c_test_objects + host_codec_test_objects + sources_tests + sources_tests_c + llama_test_objects + llama_suite_objects + googletest_objects,
+    )
+    # The suite drives this binary end to end against its own objects. A separate name keeps a
+    # release build, whose GPU answers differ in the last digits, from standing in for it.
+    decide_test_program = test_env.Program(
+        target="bin/chorus-decide-test",
+        source=chorus_test_objects + chorus_c_test_objects + host_codec_test_objects + llama_test_objects + test_env.Object(sources_decide),
     )
 
-    test_env.Depends(test_program, cmake_target)
+    test_env.Depends([test_program, decide_test_program], cmake_target)
     
-    Alias("test", test_program)
+    Alias("test", [test_program, decide_test_program])
 
 else:
     env.Append(LIBS=llama_libs)
@@ -416,13 +429,22 @@ else:
             "bin/gen/doc_data.gen.cpp", source=Glob("plugin/doc_classes/*.xml")
         )
 
+    chorus_objects = env.SharedObject(sources_chorus)
     godot_library = env.SharedLibrary(
         target="bin/libgodot_chorus",
-        source=sources_chorus + sources_godot + host_codec_objects + llama_objects
+        source=chorus_objects + sources_godot + host_codec_objects + llama_objects
     )
     chorus_c_library = env.SharedLibrary(
         target="bin/libchorus_c",
-        source=sources_chorus + chorus_c_objects + host_codec_objects + llama_objects
+        source=chorus_objects + chorus_c_objects + host_codec_objects + llama_objects
     )
-    env.Depends([godot_library, chorus_c_library], cmake_target)
-    Default(godot_library, chorus_c_library)
+    # Linked statically so a caller can spawn one file without placing libchorus_c beside it.
+    decide_env = make_chorus_c_build_env(env)
+    if env["platform"] == "windows":
+        decide_env.Append(LINKFLAGS=["/SUBSYSTEM:CONSOLE"])
+    decide_program = decide_env.Program(
+        target="bin/chorus-decide",
+        source=chorus_objects + chorus_c_objects + host_codec_objects + llama_objects + decide_env.SharedObject(sources_decide)
+    )
+    env.Depends([godot_library, chorus_c_library, decide_program], cmake_target)
+    Default(godot_library, chorus_c_library, decide_program)
