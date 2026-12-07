@@ -177,7 +177,7 @@ struct ChorusRequest {
     ExecutionMode execution = ExecutionMode::Shared;
 
     std::vector<ChatMessage> messages;
-    DecisionQuery decision; // Read only by `Chorus::RequestType::Decision`.
+    DecisionQuery decision;                   // Read only by `Chorus::RequestType::Decision`.
     std::optional<std::string> chat_template; // A selected template overrides the model's embedded template.
 
     GenerationConfig gen_config;

@@ -49,7 +49,9 @@ Chorus::DecisionCriteria read_criteria(const std::string& id, const std::string&
     if (type == "noul") {
         if (!criteria.is_null() && !criteria.is_object())
             throw problem("\"criteria\" must be an object");
-        return Chorus::NoulCriteria{criteria.is_object() ? keyed_options(criteria) : std::vector<Chorus::DecisionOption>{}};
+        return Chorus::NoulCriteria{
+            criteria.is_object() ? keyed_options(criteria) : std::vector<Chorus::DecisionOption>{}
+        };
     }
     throw problem("\"type\" must be one of: choice, score, noul");
 }
@@ -108,7 +110,9 @@ Chorus::DecisionQuery read_query(const Json& body) {
         const Json criteria = question.contains("criteria") ? question.at("criteria") : Json();
         const Json instructions = question.contains("instructions") ? question.at("instructions") : Json();
         query.questions.push_back(
-            {id, optional_json(instructions), read_criteria(id, type.is_string() ? type.get<std::string>() : "", criteria)}
+            {id,
+             optional_json(instructions),
+             read_criteria(id, type.is_string() ? type.get<std::string>() : "", criteria)}
         );
     }
     return query;
@@ -174,7 +178,9 @@ std::string decision_result_json(const Chorus::DecisionResult& result) {
     Json answers = Json::object();
     for (const auto& answer : result.answers)
         answers[answer.question_id] = std::visit([](const auto& typed) { return answer_json(typed); }, answer.answer);
-    return Json{{"answers", std::move(answers)}, {"usage", {{"input_tokens", result.input_tokens}, {"output_tokens", 0}}}}.dump();
+    return Json{
+        {"answers", std::move(answers)}, {"usage", {{"input_tokens", result.input_tokens}, {"output_tokens", 0}}}
+    }.dump();
 }
 
 } // namespace chorus_c
