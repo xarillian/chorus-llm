@@ -11,6 +11,11 @@
 #include <string_view>
 #include <variant>
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 namespace {
 
 constexpr std::string_view kUsage = R"(usage: chorus-decide [--context-size N] [--verbose] <model.gguf>
@@ -189,6 +194,13 @@ std::string answer(chorus_runtime* runtime, const std::string& body) {
     return error_line(outcome.error, outcome.text);
 }
 
+// JSON Lines end in a bare newline on every platform, but Windows text mode would write \r\n.
+void write_bare_newlines() {
+#if defined(_WIN32)
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+}
+
 void answer_each_line(chorus_runtime* runtime) {
     std::string body;
     while (std::getline(std::cin, body))
@@ -212,6 +224,7 @@ int main(int argc, char** argv) {
         std::cerr << "chorus-decide: " << invocation.model_path << ": " << *failure << '\n';
         return LoadFailed;
     }
+    write_bare_newlines();
     answer_each_line(runtime.get());
     return Success;
 }
