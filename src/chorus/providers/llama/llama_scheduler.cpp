@@ -1005,7 +1005,7 @@ LlamaScheduler::prepare_decision(const Chorus::DecisionQuery& query) const {
     return prepared;
 }
 
-// The decision head reads its whole batch, so each decision runs alone in one micro-batch.
+// Pool span ids belong to one batch, so each decision runs alone in one micro-batch.
 bool LlamaScheduler::decide_next() {
     const auto ids = ordered_active_sequence_ids();
     if (ids.empty())
@@ -1017,10 +1017,14 @@ bool LlamaScheduler::decide_next() {
     for (size_t index = 0; index < prompt.tokens.size(); ++index) {
         const int32_t entry = llama_batch_ext_add_token(entries, id, prompt.tokens[index]);
         const auto position = static_cast<llama_pos>(index);
-        const auto order = static_cast<llama_decision_order>(prompt.order[index]);
+        const int32_t span = prompt.spans[index];
+        const bool last = index + 1 == prompt.tokens.size();
         if (entry < 0 || !llama_batch_ext_set_pos(entries, entry, &position) ||
-            !llama_batch_ext_set_output_embd(entries, entry, true) ||
-            (order != LLAMA_DECISION_ORDER_NONE && !llama_batch_ext_set_decision_order(entries, entry, order)))
+            (last && !llama_batch_ext_set_output_logits(entries, entry, true)) ||
+            (span != 0 && !(llama_batch_ext_set_pool_span(entries, entry, span) &&
+                            llama_batch_ext_set_pool_span_type(
+                                entries, span, static_cast<llama_pool_span_type>(prompt.span_types[span - 1])
+                            ))))
             throw std::logic_error("decision prompt does not fit its batch");
     }
     const int rc = llama_process(context, LLAMA_PROCESS_TYPE_DECODE, entries);
@@ -1033,8 +1037,10 @@ bool LlamaScheduler::decide_next() {
         Chorus::RequestRejection{Chorus::ChorusError::Decode, recovery_capacity_message()};
     if (rc == 0) {
         std::vector<float> scores;
-        for (size_t row = 0; row < prompt.option_count; ++row) {
-            const float* output = llama_get_embeddings_ith(context, static_cast<int32_t>(row));
+        for (size_t span = 1; span <= prompt.span_types.size(); ++span) {
+            if (prompt.span_types[span - 1] != LLAMA_POOL_SPAN_TYPE_DECISION_OPTION)
+                continue;
+            const float* output = llama_get_embeddings_pool_span(context, static_cast<int32_t>(span));
             if (!output)
                 break;
             scores.push_back(output[0]);

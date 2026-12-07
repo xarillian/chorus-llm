@@ -39,16 +39,16 @@ const char* kind_name(LlamaDecisionKind kind) {
     return "";
 }
 
-int32_t question_order(LlamaDecisionKind kind) {
+llama_pool_span_type question_span(LlamaDecisionKind kind) {
     switch (kind) {
     case LlamaDecisionKind::Noul:
-        return LLAMA_DECISION_ORDER_QUESTION_NOUL;
+        return LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_NOUL;
     case LlamaDecisionKind::Choice:
-        return LLAMA_DECISION_ORDER_QUESTION_CHOICE;
+        return LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_CHOICE;
     case LlamaDecisionKind::Score:
-        return LLAMA_DECISION_ORDER_QUESTION_SCORE;
+        return LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_SCORE;
     }
-    return LLAMA_DECISION_ORDER_NONE;
+    return LLAMA_POOL_SPAN_TYPE_DEFAULT;
 }
 
 json parse_json(const std::optional<std::string>& text) {
@@ -165,7 +165,8 @@ double score_confidence(const std::vector<double>& probabilities) {
     double uniform_distance = 0.0;
     for (size_t i = 0; i < n; ++i) {
         distance += probabilities[i] * std::fabs(static_cast<double>(i) - mode);
-        uniform_distance += std::fabs(static_cast<double>(i) - static_cast<double>(n - 1) / 2.0) / static_cast<double>(n);
+        uniform_distance +=
+            std::fabs(static_cast<double>(i) - static_cast<double>(n - 1) / 2.0) / static_cast<double>(n);
     }
     return std::max(0.0, 1.0 - distance / uniform_distance);
 }
@@ -295,22 +296,27 @@ std::variant<LlamaDecisionPrompt, RequestRejection> LlamaDecisionModel::prepare(
         size_t question_index = 0;
         size_t marked_options = 0;
         for (std::string piece : string_split(rendered, kClefSeparator)) {
-            int32_t order = LLAMA_DECISION_ORDER_NONE;
+            llama_pool_span_type type = LLAMA_POOL_SPAN_TYPE_DEFAULT;
             if (piece.starts_with(kClefQuestion)) {
                 piece.erase(0, kClefQuestion.size());
                 if (question_index >= prompt.questions.size())
                     throw std::runtime_error("unexpected layout of the decision prompt");
-                order = question_order(prompt.questions[question_index++].kind);
+                type = question_span(prompt.questions[question_index++].kind);
             } else if (piece.starts_with(kClefOption)) {
                 piece.erase(0, kClefOption.size());
-                order = LLAMA_DECISION_ORDER_OPTION;
+                type = LLAMA_POOL_SPAN_TYPE_DECISION_OPTION;
                 ++marked_options;
             }
             const auto tokens = common_tokenize(_vocab, piece, false, true);
-            if (order != LLAMA_DECISION_ORDER_NONE && tokens.empty())
+            if (type != LLAMA_POOL_SPAN_TYPE_DEFAULT && tokens.empty())
                 throw std::invalid_argument("the instructions and the options of a question must not be empty");
             prompt.tokens.insert(prompt.tokens.end(), tokens.begin(), tokens.end());
-            prompt.order.resize(prompt.tokens.size(), order);
+            int32_t span = 0;
+            if (type != LLAMA_POOL_SPAN_TYPE_DEFAULT) {
+                prompt.span_types.push_back(type);
+                span = static_cast<int32_t>(prompt.span_types.size());
+            }
+            prompt.spans.resize(prompt.tokens.size(), span);
         }
         if (question_index != prompt.questions.size() || marked_options != prompt.option_count)
             throw std::runtime_error("unexpected layout of the decision prompt");
@@ -335,7 +341,7 @@ LlamaDecisionModel::answer(const LlamaDecisionPrompt& prompt, std::span<const fl
         const size_t count = question.options.size();
         const auto raw = scores.subspan(offset, count);
         offset += count;
-        // A joint head returns NaN when it cannot use the decision order.
+        // A joint head returns NaN when it cannot use the decision spans.
         if (std::ranges::any_of(raw, [](float score) { return std::isnan(score); }))
             return RequestRejection{ChorusError::Decode, "The model could not evaluate the decision."};
 

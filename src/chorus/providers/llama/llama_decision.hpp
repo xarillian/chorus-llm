@@ -28,13 +28,15 @@ struct LlamaDecisionQuestion {
 /*
  * One decision request laid out for a single micro-batch.
  *
- * `Chorus::LlamaDecisionPrompt::order` holds a `::llama_decision_order` per token,
- * marking the spans the decision head reads. Row i of the embeddings output is
- * then the score of option i, counting options across questions in order.
+ * Each question and option is one pool span. `Chorus::LlamaDecisionPrompt::spans`
+ * holds the span id of every token, 0 outside any span, and span k has the
+ * `::llama_pool_span_type` at `span_types[k - 1]`. Option spans come in the
+ * order of the options, counted across questions.
  */
 struct LlamaDecisionPrompt {
     std::vector<llama_token> tokens;
-    std::vector<int32_t> order;
+    std::vector<int32_t> spans;
+    std::vector<int32_t> span_types;
     std::vector<LlamaDecisionQuestion> questions;
     size_t option_count = 0;
 };
@@ -90,7 +92,7 @@ class LlamaDecisionModel {
 
     const llama_vocab* _vocab = nullptr;
     std::shared_ptr<const common_chat_template> _template;
-    std::map<std::string, float> _temperatures;      // "<kind>" or "<kind>.<option count bucket>"
+    std::map<std::string, float> _temperatures;       // "<kind>" or "<kind>.<option count bucket>"
     std::map<size_t, std::vector<float>> _score_bias; // added to score logits, by level count
 };
 

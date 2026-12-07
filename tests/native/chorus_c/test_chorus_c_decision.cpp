@@ -169,7 +169,7 @@ TEST_F(ChorusCDecisionModelTest, Choice_answers_like_llama_server_with_options_i
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
         answers_of(runtime.get(), R"json({"state":"The customer says the package arrived crushed and asks for their money back.","questions":{"intent":{"type":"choice","instructions":"What does the customer want?","criteria":{"replacement":"Send a new item","refund":"Return the money","apology":null}}}})json"),
-        Json::parse(R"json({"answers":{"intent":{"type":"choice","choice":"refund","probabilities":{"apology":0.2989942314136677,"refund":0.5060221924567274,"replacement":0.19498357612960482},"confidence":0.2590332886850911}},"usage":{"input_tokens":245,"output_tokens":0}})json")
+        Json::parse(R"json({"answers":{"intent":{"type":"choice","choice":"refund","probabilities":{"apology":0.29899435766632143,"refund":0.506021983870733,"replacement":0.19498365846294552},"confidence":0.2590329758060996}},"usage":{"input_tokens":245,"output_tokens":0}})json")
     );
 }
 
@@ -177,7 +177,7 @@ TEST_F(ChorusCDecisionModelTest, Score_answers_like_llama_server_and_echoes_its_
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
         answers_of(runtime.get(), R"json({"state":{"ticket":{"priority":"high","body":"Server is down for every user"},"channel":"pager"},"questions":{"urgency":{"type":"score","instructions":"How urgent is this ticket?","criteria":["Not urgent","Somewhat urgent","Urgent",{"label":"Critical","note":"page on-call"},"Outage"]}}})json"),
-        Json::parse(R"json({"answers":{"urgency":{"type":"score","score":1.295696755226376,"legend":{"0":"Not urgent","1":"Somewhat urgent","2":"Urgent","3":{"label":"Critical","note":"page on-call"},"4":"Outage"},"probabilities":{"0":0.38706194238855013,"1":0.20415442564496278,"2":0.22388961716838102,"3":0.09581296394777325,"4":0.08908105085033291},"confidence":0}},"usage":{"input_tokens":334,"output_tokens":0}})json")
+        Json::parse(R"json({"answers":{"urgency":{"type":"score","score":1.2959771253869168,"legend":{"0":"Not urgent","1":"Somewhat urgent","2":"Urgent","3":{"label":"Critical","note":"page on-call"},"4":"Outage"},"probabilities":{"0":0.38703755966018333,"1":0.20412297353325315,"2":0.22383609861363257,"3":0.09583151814532594,"4":0.08917185004760517},"confidence":0}},"usage":{"input_tokens":334,"output_tokens":0}})json")
     );
 }
 
@@ -185,7 +185,7 @@ TEST_F(ChorusCDecisionModelTest, Noul_answers_like_llama_server) {
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
         answers_of(runtime.get(), R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"),
-        Json::parse(R"json({"answers":{"moved":{"type":"noul","noul":0.7465131889013983}},"usage":{"input_tokens":228,"output_tokens":0}})json")
+        Json::parse(R"json({"answers":{"moved":{"type":"noul","noul":0.7465132001804594}},"usage":{"input_tokens":228,"output_tokens":0}})json")
     );
 }
 
@@ -193,7 +193,7 @@ TEST_F(ChorusCDecisionModelTest, Joint_questions_answer_like_llama_server_in_one
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
         answers_of(runtime.get(), R"json({"model":"ignored","state":[{"role":"user","content":"I love the new update but the app crashes on login."}],"questions":{"sentiment":{"type":"choice","instructions":"Overall sentiment","criteria":{"positive":null,"negative":null,"mixed":"Both praise and complaint"}},"bug":{"type":"noul","instructions":{"question":"Is a bug reported?"},"criteria":{"true":"A defect is described","false":"No defect"}},"severity":{"type":"score","instructions":"How severe is the reported problem?","criteria":["none","minor","major"]}}})json"),
-        Json::parse(R"json({"answers":{"sentiment":{"type":"choice","choice":"mixed","probabilities":{"mixed":0.5181519431631064,"negative":0.23598956604854743,"positive":0.24585849078834612},"confidence":0.27722791474465963},"bug":{"type":"noul","noul":0.48937047261786937},"severity":{"type":"score","score":1.169128688390276,"legend":{"0":"none","1":"minor","2":"major"},"probabilities":{"0":0.25106227251404745,"1":0.3287467665816287,"2":0.42019096090432373},"confidence":0}},"usage":{"input_tokens":486,"output_tokens":0}})json")
+        Json::parse(R"json({"answers":{"sentiment":{"type":"choice","choice":"mixed","probabilities":{"mixed":0.5181956678747858,"negative":0.2359501027648899,"positive":0.24585422936032425},"confidence":0.27729350181217866},"bug":{"type":"noul","noul":0.48939236744542636},"severity":{"type":"score","score":1.1691366824820053,"legend":{"0":"none","1":"minor","2":"major"},"probabilities":{"0":0.2510678559801198,"1":0.3287276055577553,"2":0.42020453846212497},"confidence":0}},"usage":{"input_tokens":486,"output_tokens":0}})json")
     );
 }
 
