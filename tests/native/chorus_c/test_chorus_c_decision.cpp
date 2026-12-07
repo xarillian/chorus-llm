@@ -145,8 +145,10 @@ TEST(ChorusCDecision, Media_and_malformed_bodies_are_refused_at_submission) {
     const auto refusal = [&](const std::string& body) { return submit_decision(runtime.get(), body); };
     const std::string question = R"json("questions": {"q": {"type": "noul", "instructions": "Yes?"}})json";
 
-    EXPECT_EQ(refusal(R"json({"state": "s", "images": ["data:image/png;base64,AA=="], )json" + question + "}").error,
-              CHORUS_ERR_UNSUPPORTED_FEATURE);
+    EXPECT_EQ(
+        refusal(R"json({"state": "s", "images": ["data:image/png;base64,AA=="], )json" + question + "}").error,
+        CHORUS_ERR_UNSUPPORTED_FEATURE
+    );
     EXPECT_EQ(
         refusal(
             R"json({"state": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:,"}}]}], )json" +
@@ -157,8 +159,9 @@ TEST(ChorusCDecision, Media_and_malformed_bodies_are_refused_at_submission) {
     );
     EXPECT_EQ(refusal("not json").error, CHORUS_ERR_INVALID_REQUEST);
     EXPECT_EQ(refusal(R"json({"state": "s", "questions": {}})json").error, CHORUS_ERR_INVALID_REQUEST);
-    EXPECT_EQ(refusal(R"json({"state": "s", "questions": {"q": {"type": "rank"}}})json").error,
-              CHORUS_ERR_INVALID_REQUEST);
+    EXPECT_EQ(
+        refusal(R"json({"state": "s", "questions": {"q": {"type": "rank"}}})json").error, CHORUS_ERR_INVALID_REQUEST
+    );
     EXPECT_EQ(refusal("not json").request_id, -1);
 }
 
@@ -168,32 +171,83 @@ class ChorusCDecisionModelTest : public ChorusModelTest {};
 TEST_F(ChorusCDecisionModelTest, Choice_answers_like_llama_server_with_options_in_key_order) {
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
-        answers_of(runtime.get(), R"json({"state":"The customer says the package arrived crushed and asks for their money back.","questions":{"intent":{"type":"choice","instructions":"What does the customer want?","criteria":{"replacement":"Send a new item","refund":"Return the money","apology":null}}}})json"),
-        Json::parse(R"json({"answers":{"intent":{"type":"choice","choice":"refund","probabilities":{"apology":0.29899435766632143,"refund":0.506021983870733,"replacement":0.19498365846294552},"confidence":0.2590329758060996}},"usage":{"input_tokens":245,"output_tokens":0}})json")
+        answers_of(
+            runtime.get(),
+            R"json({"state":"The customer says the package arrived crushed and asks for their money back.","questions":{"intent":{"type":"choice","instructions":"What does the customer want?","criteria":{"replacement":"Send a new item","refund":"Return the money","apology":null}}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"intent":{"type":"choice","choice":"refund","probabilities":{"apology":0.29899435766632143,"refund":0.506021983870733,"replacement":0.19498365846294552},"confidence":0.2590329758060996}},"usage":{"input_tokens":245,"output_tokens":0}})json"
+        )
     );
 }
 
 TEST_F(ChorusCDecisionModelTest, Score_answers_like_llama_server_and_echoes_its_legend) {
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
-        answers_of(runtime.get(), R"json({"state":{"ticket":{"priority":"high","body":"Server is down for every user"},"channel":"pager"},"questions":{"urgency":{"type":"score","instructions":"How urgent is this ticket?","criteria":["Not urgent","Somewhat urgent","Urgent",{"label":"Critical","note":"page on-call"},"Outage"]}}})json"),
-        Json::parse(R"json({"answers":{"urgency":{"type":"score","score":1.2959771253869168,"legend":{"0":"Not urgent","1":"Somewhat urgent","2":"Urgent","3":{"label":"Critical","note":"page on-call"},"4":"Outage"},"probabilities":{"0":0.38703755966018333,"1":0.20412297353325315,"2":0.22383609861363257,"3":0.09583151814532594,"4":0.08917185004760517},"confidence":0}},"usage":{"input_tokens":334,"output_tokens":0}})json")
+        answers_of(
+            runtime.get(),
+            R"json({"state":{"ticket":{"priority":"high","body":"Server is down for every user"},"channel":"pager"},"questions":{"urgency":{"type":"score","instructions":"How urgent is this ticket?","criteria":["Not urgent","Somewhat urgent","Urgent",{"label":"Critical","note":"page on-call"},"Outage"]}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"urgency":{"type":"score","score":1.2959771253869168,"legend":{"0":"Not urgent","1":"Somewhat urgent","2":"Urgent","3":{"label":"Critical","note":"page on-call"},"4":"Outage"},"probabilities":{"0":0.38703755966018333,"1":0.20412297353325315,"2":0.22383609861363257,"3":0.09583151814532594,"4":0.08917185004760517},"confidence":0}},"usage":{"input_tokens":334,"output_tokens":0}})json"
+        )
     );
 }
 
 TEST_F(ChorusCDecisionModelTest, Noul_answers_like_llama_server) {
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
-        answers_of(runtime.get(), R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"),
-        Json::parse(R"json({"answers":{"moved":{"type":"noul","noul":0.7465132001804594}},"usage":{"input_tokens":228,"output_tokens":0}})json")
+        answers_of(
+            runtime.get(),
+            R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"moved":{"type":"noul","noul":0.7465132001804594}},"usage":{"input_tokens":228,"output_tokens":0}})json"
+        )
     );
 }
 
 TEST_F(ChorusCDecisionModelTest, Joint_questions_answer_like_llama_server_in_one_pass) {
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
     expect_same_answers(
-        answers_of(runtime.get(), R"json({"model":"ignored","state":[{"role":"user","content":"I love the new update but the app crashes on login."}],"questions":{"sentiment":{"type":"choice","instructions":"Overall sentiment","criteria":{"positive":null,"negative":null,"mixed":"Both praise and complaint"}},"bug":{"type":"noul","instructions":{"question":"Is a bug reported?"},"criteria":{"true":"A defect is described","false":"No defect"}},"severity":{"type":"score","instructions":"How severe is the reported problem?","criteria":["none","minor","major"]}}})json"),
-        Json::parse(R"json({"answers":{"sentiment":{"type":"choice","choice":"mixed","probabilities":{"mixed":0.5181956678747858,"negative":0.2359501027648899,"positive":0.24585422936032425},"confidence":0.27729350181217866},"bug":{"type":"noul","noul":0.48939236744542636},"severity":{"type":"score","score":1.1691366824820053,"legend":{"0":"none","1":"minor","2":"major"},"probabilities":{"0":0.2510678559801198,"1":0.3287276055577553,"2":0.42020453846212497},"confidence":0}},"usage":{"input_tokens":486,"output_tokens":0}})json")
+        answers_of(
+            runtime.get(),
+            R"json({"model":"ignored","state":[{"role":"user","content":"I love the new update but the app crashes on login."}],"questions":{"sentiment":{"type":"choice","instructions":"Overall sentiment","criteria":{"positive":null,"negative":null,"mixed":"Both praise and complaint"}},"bug":{"type":"noul","instructions":{"question":"Is a bug reported?"},"criteria":{"true":"A defect is described","false":"No defect"}},"severity":{"type":"score","instructions":"How severe is the reported problem?","criteria":["none","minor","major"]}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"sentiment":{"type":"choice","choice":"mixed","probabilities":{"mixed":0.5181956678747858,"negative":0.2359501027648899,"positive":0.24585422936032425},"confidence":0.27729350181217866},"bug":{"type":"noul","noul":0.48939236744542636},"severity":{"type":"score","score":1.1691366824820053,"legend":{"0":"none","1":"minor","2":"major"},"probabilities":{"0":0.2510678559801198,"1":0.3287276055577553,"2":0.42020453846212497},"confidence":0}},"usage":{"input_tokens":486,"output_tokens":0}})json"
+        )
+    );
+}
+
+TEST_F(ChorusCDecisionModelTest, A_prompt_longer_than_any_before_still_answers_like_llama_server) {
+    const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef);
+    const auto short_answer = Json::parse(
+        R"json({"answers":{"moved":{"type":"noul","noul":0.7465132001804594}},"usage":{"input_tokens":228,"output_tokens":0}})json"
+    );
+
+    expect_same_answers(
+        answers_of(
+            runtime.get(),
+            R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"
+        ),
+        short_answer
+    );
+    expect_same_answers(
+        answers_of(
+            runtime.get(),
+            R"json({"state":"Entry 1: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 2: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 3: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 4: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 5: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 6: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 7: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 8: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 9: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 10: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 11: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 12: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 13: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 14: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 15: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 16: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 17: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 18: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 19: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 20: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 21: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 22: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 23: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 24: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 25: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 26: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 27: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 28: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 29: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 30: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 31: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 32: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 33: the courier scanned the parcel at depot 4 and noted a dented corner. Entry 34: the courier scanned the parcel at depot 5 and noted a dented corner. Entry 35: the courier scanned the parcel at depot 6 and noted a dented corner. Entry 36: the courier scanned the parcel at depot 0 and noted a dented corner. Entry 37: the courier scanned the parcel at depot 1 and noted a dented corner. Entry 38: the courier scanned the parcel at depot 2 and noted a dented corner. Entry 39: the courier scanned the parcel at depot 3 and noted a dented corner. Entry 40: the courier scanned the parcel at depot 4 and noted a dented corner.","questions":{"damaged":{"type":"noul","instructions":"Was the parcel damaged?"},"action":{"type":"choice","instructions":"What should support do?","criteria":{"refund":"Return the money","replace":"Send a new item","wait":null}}}})json"
+        ),
+        Json::parse(
+            R"json({"answers":{"damaged":{"type":"noul","noul":0.7403250828235163},"action":{"type":"choice","choice":"wait","probabilities":{"refund":0.2432695442442619,"replace":0.2634258091783408,"wait":0.4933046465773973},"confidence":0.23995696986609596}},"usage":{"input_tokens":1611,"output_tokens":0}})json"
+        )
+    );
+    expect_same_answers(
+        answers_of(
+            runtime.get(),
+            R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"
+        ),
+        short_answer
     );
 }
 
@@ -205,7 +259,8 @@ TEST_F(ChorusCDecisionModelTest, Decision_model_refuses_generation) {
     ASSERT_EQ(chorus_generate(runtime.get(), request, &submitted), CHORUS_OK);
     chorus_request_free(request);
 
-    const auto error = submitted.error != CHORUS_OK ? submitted.error : next_terminal(runtime.get(), submitted.request_id).error;
+    const auto error =
+        submitted.error != CHORUS_OK ? submitted.error : next_terminal(runtime.get(), submitted.request_id).error;
     EXPECT_EQ(error, CHORUS_ERR_UNSUPPORTED_FEATURE);
 }
 
@@ -214,7 +269,10 @@ TEST_F(ChorusCDecisionModelTest, Prompt_beyond_one_micro_batch_is_refused_naming
     ASSERT_EQ(chorus_options_set_int(options.get(), "n_ubatch", 128), CHORUS_OK);
     const auto runtime = loaded(CHORUS_PROVIDER_LLAMA, kTinyClef, options.get());
 
-    const auto outcome = decide(runtime.get(), R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json");
+    const auto outcome = decide(
+        runtime.get(),
+        R"json({"state":"The meeting moved from Tuesday to Thursday.","questions":{"moved":{"type":"noul","instructions":"Did the meeting move?"}}})json"
+    );
 
     EXPECT_EQ(outcome.kind, CHORUS_EVENT_ERROR);
     EXPECT_EQ(outcome.error, CHORUS_ERR_INVALID_REQUEST);

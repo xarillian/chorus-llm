@@ -168,6 +168,9 @@ class LlamaScheduler : public Chorus::RequestPreparation {
         bool& callback_failed
     );
     bool init_context(const Chorus::LlamaLoadConfig& config);
+    bool init_decision_context(const Chorus::LlamaLoadConfig& config);
+    bool create_decision_context(uint32_t micro_batch);
+    bool fit_decision_context(size_t tokens);
     void worker_loop();
     void run_worker();
     bool process_control_requests();
@@ -229,6 +232,8 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     Chorus::LlamaUtils::Batch batch;
     llama_batch_ext_ptr _decision_batch;
     std::optional<Chorus::LlamaDecisionModel> _decisions;
+    std::optional<Chorus::LlamaLoadConfig> _decision_config;
+    uint32_t _decision_micro_batch = 0;
     std::optional<Chorus::LlamaBatchSampler> _batch_sampler;
     Chorus::LlamaOffloadDeviceList _no_offload_devices{};
     std::unordered_map<int, Sequence> _active_sequences;

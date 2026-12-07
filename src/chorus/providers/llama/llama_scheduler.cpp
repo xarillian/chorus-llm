@@ -47,14 +47,66 @@ bool LlamaScheduler::load_model_from_file(
 }
 
 bool LlamaScheduler::init_context(const Chorus::LlamaLoadConfig& config) {
-    _serves_embeddings = !_decisions && Chorus::llama_model_serves_embeddings(model, config);
-    const auto outputs = _decisions           ? Chorus::LlamaOutputs::DecisionScores
-                         : _serves_embeddings ? Chorus::LlamaOutputs::Embeddings
-                                              : Chorus::LlamaOutputs::Logits;
+    if (_decisions)
+        return init_decision_context(config);
+    _serves_embeddings = Chorus::llama_model_serves_embeddings(model, config);
+    const auto outputs = _serves_embeddings ? Chorus::LlamaOutputs::Embeddings : Chorus::LlamaOutputs::Logits;
     context = llama_init_from_model(model, Chorus::make_llama_context_params(config, outputs));
     if (!context)
         _log.error("Failed to create the inference context", {{"context_size", (int64_t)config.context_size}});
     return context != nullptr;
+}
+
+/*
+ * Reserves compute for short decisions first.
+ *
+ * Compute buffers grow with n_ubatch, partly quadratically, and most decision
+ * prompts are far shorter than the n_ubatch they must fit. A model that keeps no
+ * state between decisions loses nothing when its context is rebuilt, so it
+ * starts small and grows to the prompts it meets, never past n_ubatch.
+ */
+bool LlamaScheduler::init_decision_context(const Chorus::LlamaLoadConfig& config) {
+    constexpr uint32_t first_micro_batch = 512;
+    _decision_config = config;
+    if (!create_decision_context(std::min(config.n_ubatch, first_micro_batch)))
+        return false;
+    if (llama_get_memory(context) && _decision_micro_batch < config.n_ubatch)
+        return create_decision_context(config.n_ubatch);
+    return true;
+}
+
+bool LlamaScheduler::create_decision_context(uint32_t micro_batch) {
+    _decision_batch.reset();
+    if (context)
+        llama_free(context);
+    auto config = _decision_config.value();
+    config.n_batch = micro_batch;
+    config.n_ubatch = micro_batch;
+    context =
+        llama_init_from_model(model, Chorus::make_llama_context_params(config, Chorus::LlamaOutputs::DecisionScores));
+    if (!context) {
+        _log.error("Failed to create the decision context", {{"n_ubatch", (int64_t)micro_batch}});
+        return false;
+    }
+    _decision_batch.reset(llama_batch_ext_init(context));
+    _decision_micro_batch = micro_batch;
+    return true;
+}
+
+bool LlamaScheduler::fit_decision_context(size_t tokens) {
+    if (tokens <= _decision_micro_batch)
+        return true;
+    const uint32_t ceiling = _decision_config.value().n_ubatch;
+    uint32_t grown = _decision_micro_batch;
+    while (grown < tokens && grown < ceiling)
+        grown *= 2;
+    const uint32_t previous = _decision_micro_batch;
+    _log.info("Growing the decision context", {{"n_ubatch", (int64_t)std::min(grown, ceiling)}});
+    if (create_decision_context(std::min(grown, ceiling)))
+        return true;
+    if (!create_decision_context(previous))
+        fail_all(Chorus::ChorusError::ContextInit);
+    return false;
 }
 
 std::optional<Chorus::InitializationFailure> LlamaScheduler::initialize(
@@ -116,8 +168,8 @@ std::optional<Chorus::InitializationFailure> LlamaScheduler::initialize(
         if (control.stop_token.stop_requested())
             return fail(cancelled());
 
-        _batch_capacity = static_cast<int32_t>(llama_n_batch(context));
-        _micro_batch_capacity = static_cast<int32_t>(llama_n_ubatch(context));
+        _batch_capacity = static_cast<int32_t>(_decisions ? load_config.n_batch : llama_n_batch(context));
+        _micro_batch_capacity = static_cast<int32_t>(_decisions ? load_config.n_ubatch : llama_n_ubatch(context));
         _max_concurrent_requests = load_config.max_concurrent_requests;
         if (_max_concurrent_requests > static_cast<uint32_t>(_batch_capacity)) {
             const std::string message = "This model configuration supports at most " + std::to_string(_batch_capacity) +
@@ -140,8 +192,6 @@ std::optional<Chorus::InitializationFailure> LlamaScheduler::initialize(
         if (control.stop_token.stop_requested())
             return fail(cancelled());
         batch.initialize(_batch_capacity, 0, static_cast<int32_t>(_max_concurrent_requests));
-        if (_decisions)
-            _decision_batch.reset(llama_batch_ext_init(context));
         _batch_sampler.emplace(
             static_cast<size_t>(load_config.thread_count), llama_vocab_n_tokens(llama_model_get_vocab(model))
         );
@@ -198,6 +248,7 @@ void LlamaScheduler::shutdown() {
     batch.reset();
     _decision_batch.reset();
     _decisions.reset();
+    _decision_config.reset();
     _batch_sampler.reset();
     _active_sequences.clear();
     _sequence_ids.reset();
@@ -1012,6 +1063,21 @@ bool LlamaScheduler::decide_next() {
         return false;
     const int id = ids.front();
     const auto& prompt = _active_sequences.at(id).decision.value();
+    if (!fit_decision_context(prompt.tokens.size())) {
+        if (_active_sequences.contains(id)) {
+            std::vector<PendingSignal> signals;
+            retire_sequence(
+                id,
+                Chorus::ChorusSignal::Error{
+                    Chorus::ChorusError::ContextInit,
+                    "The decision context could not grow to " + std::to_string(prompt.tokens.size()) + " tokens."
+                },
+                signals
+            );
+            emit_signals(std::move(signals));
+        }
+        return true;
+    }
     llama_batch_ext* entries = _decision_batch.get();
     llama_batch_ext_clear(entries);
     for (size_t index = 0; index < prompt.tokens.size(); ++index) {
