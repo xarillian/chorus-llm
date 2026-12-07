@@ -203,7 +203,7 @@ class LlamaScheduler : public Chorus::RequestPreparation {
     bool decide_next();
     DecisionScores score_jointly(int id, const Chorus::LlamaSpanPrompt& prompt);
     DecisionScores score_by_labels(const std::vector<Chorus::LlamaLabelPrompt>& questions);
-    std::optional<Chorus::RequestRejection> process_decision_batch();
+    std::optional<Chorus::RequestRejection> process_decision_batch(size_t cells);
     bool recover_decode(const BatchPlan& failed);
     std::optional<BatchPlan>
     recovery_plan(const BatchPlan& failed, const Chorus::LlamaRecoverySelection& selection) const;

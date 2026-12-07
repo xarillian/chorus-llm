@@ -1117,15 +1117,20 @@ bool LlamaScheduler::decide_next() {
     return true;
 }
 
-std::optional<Chorus::RequestRejection> LlamaScheduler::process_decision_batch() {
+std::optional<Chorus::RequestRejection> LlamaScheduler::process_decision_batch(size_t cells) {
     const int rc = llama_process(context, LLAMA_PROCESS_TYPE_DECODE, _decision_batch.get());
     if (rc == 0)
         return std::nullopt;
     if (rc != 1) {
         _log.error("Decision decode failed", {{"code", (int64_t)rc}});
         fail_all(Chorus::ChorusError::Decode);
+        return Chorus::RequestRejection{Chorus::ChorusError::Decode, "The decision decode failed."};
     }
-    return Chorus::RequestRejection{Chorus::ChorusError::Decode, recovery_capacity_message()};
+    return Chorus::RequestRejection{
+        Chorus::ChorusError::Decode,
+        "The decision needed " + std::to_string(cells) + " KV cells but its context holds " +
+            std::to_string(_decision_context_tokens) + "; raise context_size."
+    };
 }
 
 // Pool span ids belong to one batch, so the whole prompt is read in one micro-batch.
@@ -1150,7 +1155,7 @@ LlamaScheduler::DecisionScores LlamaScheduler::score_jointly(int id, const Choru
                             ))))
             throw std::logic_error("decision prompt does not fit its batch");
     }
-    if (auto failure = process_decision_batch())
+    if (auto failure = process_decision_batch(prompt.tokens.size()))
         return *failure;
     std::vector<float> scores;
     for (size_t span = 1; span <= prompt.span_types.size(); ++span) {
@@ -1225,7 +1230,7 @@ LlamaScheduler::DecisionScores LlamaScheduler::score_by_labels(const std::vector
     for (size_t index = 0; index < shared; ++index) {
         add(kSharedPrefixSequence, questions.front().tokens[index], index, false);
         if (batched == _decision_micro_batch || index + 1 == shared) {
-            if (auto failure = process_decision_batch())
+            if (auto failure = process_decision_batch(shared))
                 return *failure;
             clear();
         }
@@ -1243,7 +1248,7 @@ LlamaScheduler::DecisionScores LlamaScheduler::score_by_labels(const std::vector
 
         std::vector<std::pair<size_t, int32_t>> outputs; // question, batch entry
         const auto read_outputs = [&]() -> std::optional<Chorus::RequestRejection> {
-            if (auto failure = process_decision_batch())
+            if (auto failure = process_decision_batch(cells))
                 return failure;
             for (const auto& [question, entry] : outputs) {
                 const float* logits = llama_get_logits_ith(context, entry);
