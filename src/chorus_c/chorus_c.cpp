@@ -150,7 +150,7 @@ using namespace chorus_c;
 
 namespace {
 
-constexpr uint32_t kAbiVersion = 10;
+constexpr uint32_t kAbiVersion = 11;
 // Keeps the waiting thread's deadline arithmetic far from clock overflow.
 constexpr uint64_t kLongestWaitMicroseconds = 86'400'000'000;
 
@@ -186,6 +186,8 @@ chorus_event_kind to_c_event_kind(Chorus::RuntimeEvent::Kind kind) noexcept {
         return CHORUS_EVENT_COMPLETE;
     case Chorus::RuntimeEvent::Kind::Embedding:
         return CHORUS_EVENT_EMBEDDING;
+    case Chorus::RuntimeEvent::Kind::Decision:
+        return CHORUS_EVENT_DECISION;
     case Chorus::RuntimeEvent::Kind::Error:
         return CHORUS_EVENT_ERROR;
     case Chorus::RuntimeEvent::Kind::HistoryTruncated:
@@ -318,6 +320,7 @@ bool chorus_get_capabilities(const chorus_runtime* rt, chorus_capabilities* out_
         out_capabilities->streaming = capabilities->streaming;
         out_capabilities->cancellation = capabilities->cancellation;
         out_capabilities->embeddings = capabilities->embeddings;
+        out_capabilities->decisions = capabilities->decisions;
         out_capabilities->prompt_rendering = capabilities->prompt_rendering;
         out_capabilities->message_token_counting = capabilities->message_token_counting;
         return true;
@@ -449,6 +452,33 @@ chorus_error chorus_embed_batch(
     }
 }
 
+chorus_error chorus_decide(chorus_runtime* rt, const chorus_decision_request* req, chorus_submit_result* out_result) {
+    initialize_submit_result(out_result);
+    if (!rt)
+        return CHORUS_ERR_INVALID_REQUEST;
+    clear_result_storage(rt);
+    if (!req || !out_result || !req->request_json)
+        return invalid_request(rt, "request, request_json and out_result are required.");
+    Chorus::ExecutionMode execution;
+    if (!to_cpp_execution_mode(req->execution, execution))
+        return invalid_request(rt, "execution must be a chorus_execution_mode.");
+    try {
+        auto request = to_cpp_decision_request(*req, execution);
+        Chorus::SubmitResult result;
+        if (auto* rejection = std::get_if<Chorus::RequestRejection>(&request))
+            result = {-1, std::nullopt, std::nullopt, rejection->error, rejection->message};
+        else
+            result = rt->value.submit(std::get<Chorus::DecisionRequest>(request));
+        store_submit_results(rt, {result}, out_result);
+        clear_last_error(rt);
+        return CHORUS_OK;
+    } catch (const std::exception& error) {
+        return unknown_exception(rt, error.what());
+    } catch (...) {
+        return unknown_exception(rt, "Unknown exception while submitting a decision request.");
+    }
+}
+
 chorus_error chorus_regenerate(chorus_runtime* rt, const chorus_request* req, chorus_submit_result* out_result) {
     initialize_submit_result(out_result);
     if (!rt)
@@ -539,6 +569,8 @@ const chorus_event* chorus_poll(chorus_runtime* rt, size_t* out_count) {
         rt->events.clear();
         rt->events.resize(rt->event_source.size());
         for (size_t i = 0; i < rt->event_source.size(); ++i) {
+            if (rt->event_source[i].kind == Chorus::RuntimeEvent::Kind::Decision)
+                rt->event_source[i].text = decision_result_json(rt->event_source[i].decision);
             const auto& source = rt->event_source[i];
             auto& event = rt->events[i];
             event.kind = to_c_event_kind(source.kind);

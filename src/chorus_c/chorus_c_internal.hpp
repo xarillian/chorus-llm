@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 struct chorus_request {
@@ -34,6 +35,21 @@ std::optional<Chorus::MessageRole> to_cpp_role(chorus_message_role role) noexcep
 const char* error_name(chorus_error error) noexcept;
 chorus_error to_c_error(Chorus::ChorusError error) noexcept;
 bool to_cpp_execution_mode(chorus_execution_mode mode, Chorus::ExecutionMode& out) noexcept;
+
+/*
+ * Reads a System One request body the way llama-server does.
+ *
+ * Keys the API does not define, such as "model", are ignored. Media is
+ * rejected because Chorus decisions read text only.
+ *
+ * Errors:
+ *  - `Chorus::ChorusError::InvalidRequest`: the body is not JSON or misses a required shape.
+ *  - `Chorus::ChorusError::UnsupportedFeature`: the body carries files, images, videos, or media message parts.
+ */
+std::variant<Chorus::DecisionRequest, Chorus::RequestRejection>
+to_cpp_decision_request(const chorus_decision_request& request, Chorus::ExecutionMode execution);
+/// The System One response body as llama-server writes it, without its "model" key.
+std::string decision_result_json(const Chorus::DecisionResult& result);
 
 void replace_last_error(const chorus_runtime* rt, std::string_view detail) noexcept;
 void clear_last_error(const chorus_runtime* rt) noexcept;
